@@ -199,7 +199,9 @@
   const AMB_VOL = 0.24;      // 正常音量（很轻的背景氛围）
   const AMB_DUCK = 0.05;     // 旁白播放时自动压低
   amb.volume = 0;
+  amb.muted = !ambOn;
   amb.loop = true;
+  let ambFade = 0;
 
   function ambTarget() {
     if (!ambOn || amb.paused) return 0;
@@ -207,11 +209,13 @@
   }
 
   function fadeAmbTo(target, ms = 800) {
+    cancelAnimationFrame(ambFade);
     const from = amb.volume, t0 = performance.now();
     (function step() {
+      if (!ambOn) return;
       const k = Math.min(1, (performance.now() - t0) / ms);
       amb.volume = Math.max(0, Math.min(1, from + (target - from) * k));
-      if (k < 1) requestAnimationFrame(step);
+      if (k < 1) ambFade = requestAnimationFrame(step);
     })();
   }
 
@@ -224,7 +228,8 @@
 
   function tryAmb() {
     if (!ambOn || !amb.paused) return;
-    amb.play().then(() => fadeAmbTo(ambTarget())).catch(() => {});
+    amb.muted = false;
+    amb.play().then(() => { if (!ambOn || document.hidden) amb.pause(); else fadeAmbTo(ambTarget()); }).catch(() => {});
   }
 
   ambBtn.addEventListener("click", e => {
@@ -232,11 +237,20 @@
     ambOn = !ambOn;
     localStorage.setItem("ambience", ambOn ? "on" : "off");
     paintAmb();
-    if (ambOn) tryAmb(); else fadeAmbTo(0, 400);
+    if (ambOn) tryAmb();
+    else {
+      cancelAnimationFrame(ambFade);
+      amb.muted = true;
+      amb.pause();
+      amb.volume = 0;
+    }
   });
 
   ["pointerdown", "touchstart", "keydown", "scroll"].forEach(ev => {
-    window.addEventListener(ev, tryAmb, { passive: true, once: false });
+    window.addEventListener(ev, e => {
+      if (e.target instanceof Node && ambBtn.contains(e.target)) return;
+      tryAmb();
+    }, { passive: true });
   });
   setInterval(() => { if (!amb.paused) fadeAmbTo(ambTarget(), 600); }, 900);
   document.addEventListener("visibilitychange", () => {

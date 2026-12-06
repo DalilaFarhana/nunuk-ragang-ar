@@ -1084,6 +1084,44 @@ function setBoot(label, frac, note) {
   $("bootBar").style.width = pct + "%";
   $("bootPct").textContent = note || (pct + "%");
 }
+let graphicsInterrupted = false;
+function graphicsFailure(error) {
+  if (graphicsInterrupted) return;
+  graphicsInterrupted = true;
+  const page = activePage || shownPage;
+  arReady = false;
+  clearTimeout(window.__arWatchdog);
+  stopCameraWatch();
+  clearCameraScene();
+  for (const item of cache.values()) disposeItem(item);
+  cache.clear();
+  try { renderer?.setAnimationLoop(null); } catch (_) {}
+  try { mindar?.stop(); } catch (_) {}
+  const stream = cameraEl()?.srcObject;
+  stream?.getTracks?.().forEach(track => track.stop());
+  $("fatal").hidden = true;
+  manualCameraRetry = true;
+  console.warn("[AR] WebGL stopped", error);
+  const copy = ({
+    en: ["AR graphics stopped", "Close any other AR tabs, then tap Try again and scan the page first."],
+    bm: ["Paparan AR terhenti", "Tutup tab AR lain jika ada, kemudian tekan Cuba lagi dan imbas halaman ini dahulu."],
+    dsn: ["Paparan AR terhenti", "Tekan Cuba lagi dan imbas halaman ini dahulu."]
+  })[lang];
+  $("errTitle").textContent = copy[0];
+  $("errMsg").textContent = copy[1];
+  $("errView3d").href = `viewer.html?lang=${lang}${page ? '&page='+page : ''}`;
+  showSheet("errorSheet");
+}
+
+// MindAR can report an invalid shader handle off the render callback on Safari.
+window.addEventListener("error", event => {
+  if (!/mindar-image-three/i.test(event.filename || "") ||
+      !/shaderSource|WebGLShader|create shader|get(?:Program|Shader)InfoLog/i.test(event.message || "")) return;
+  event.preventDefault();
+  graphicsFailure(event.error || new Error(event.message));
+  $("fatal").hidden = true;
+});
+
 async function startAR() {
   const okHost = /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
   if (location.protocol !== "https:" && !okHost) return showError(new Error("INSECURE_CONTEXT"));
@@ -1114,6 +1152,10 @@ async function startAR() {
       scene = mindar.scene;
       camera = mindar.camera;
       renderer = mindar.renderer;
+      renderer.domElement.addEventListener("webglcontextlost", event => {
+        event.preventDefault();
+        graphicsFailure(new Error("WEBGL_CONTEXT_LOST"));
+      });
       if (lowMemoryAR) renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.25));
 
       lighting = setupStoryLighting(THREE, renderer, scene, "ar");
@@ -1145,7 +1187,15 @@ async function startAR() {
           if (it.mixer) it.mixer.update(elapsed);
           if (it.life) it.life.update(dt, el);
         });
-        renderer.render(scene, camera);
+        if (graphicsInterrupted) return;
+        try { renderer.render(scene, camera); }
+        catch (error) {
+          if (renderer.getContext().isContextLost() || /shaderSource|WebGLShader|get(?:Program|Shader)InfoLog/i.test(String(error))) {
+            graphicsFailure(error);
+            return;
+          }
+          throw error;
+        }
         afterModelRender();
       });
     }
@@ -1157,6 +1207,7 @@ async function startAR() {
     if (startingVideo?.readyState >= 1) targetLoading();
     else startingVideo?.addEventListener("loadedmetadata", targetLoading, { once: true });
     await starting;
+    if (graphicsInterrupted) { try { mindar.stop(); } catch (_) {} return; }
     arReady = true;
     setTimeout(prewarmPage3, 4500);
     clearTimeout(watchdog);
