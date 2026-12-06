@@ -265,7 +265,7 @@
 <div id="dbg"></div>
 <audio id="narration" preload="none"></audio>
 
-<script src="config.js?v=ar12-light"></script>
+<script src="config.js?v=p2-blender1"></script>
 <script src="life.js?v=life1"></script>
 
 <script type="importmap">
@@ -769,13 +769,24 @@ function selectPage3Clips(clips) {
   return selected.length === sceneActions.length ? selected : clips.slice(0, 1);
 }
 
-function showItem(pageNo) {
+function showItem(pageNo, restartScene = false) {
   cache.forEach((it, key) => { it.wrapper.visible = (key === pageNo); });
   const item = cache.get(pageNo);
   if (!item) return;
   item.wrapper.visible = true;
   lighting.setPage(pageNo);
   if (CONFIG.animClip < 0) return;
+  if (pageNo === 2 && item.clips.length === 1) {
+    if (!item.page2BakedAction) {
+      const action = item.mixer.clipAction(item.clips[0]).setLoop(THREE.LoopOnce, 1);
+      action.setEffectiveTimeScale(1);
+      action.clampWhenFinished = true;
+      item.page2BakedAction = action;
+      restartScene = true;
+    }
+    if (restartScene) { item.page2BakedAction.reset().play(); item.mixer.update(0); }
+    return;
+  }
   if (item.storySequence === undefined) {
     item.storySequence = startStorySequence(THREE, item.mixer, item.clips, CONFIG.animSpeed || 1, true);
   }
@@ -852,11 +863,12 @@ async function onFound(ai) {
   $("hint").dataset.retry = "";
   setModelLoading(false);
 
-  if (pageNo !== shownPage || wasHidden) resetView(item);
+  const restartScene = pageNo !== shownPage || wasHidden;
+  if (restartScene) resetView(item);
   shownPage = pageNo;
   wasHidden = false;
   applyPivot(item);
-  showItem(pageNo);
+  showItem(pageNo, restartScene);
   trimCache(pageNo);
 }
 
@@ -1254,7 +1266,11 @@ $("playBtn").onclick = () => {
   else { wantPlay = false; audio.pause(); }
   updatePlayUI();
 };
-$("replayBtn").onclick = () => { if (activePage) playNarration(activePage); };
+$("replayBtn").onclick = () => {
+  if (!activePage || captionPage !== activePage) return;
+  if (activePage === 2) cache.get(2)?.page2BakedAction?.reset().play();
+  playNarration(activePage);
+};
 $("resetBtn").onclick = () => { const item = currentPivot(); az = 0; elv = 0; zoom = 1; applyPivot(item); };
 $("muteBtn").onclick = () => {
   muted = !muted; audio.muted = muted;
