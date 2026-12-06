@@ -40,6 +40,14 @@
     #langbar{gap:4px}
     #langbar button{min-width:42px;padding:9px 8px}
   }
+  #scene{inset:calc(64px + env(safe-area-inset-top)) 0 auto;width:100%;height:max(95px,calc(100% - 207px - env(safe-area-inset-top) - env(safe-area-inset-bottom)))}
+  #hud{padding-top:calc(14px + env(safe-area-inset-top));align-items:center}
+  #info{box-sizing:border-box;bottom:calc(20px + env(safe-area-inset-bottom))}
+  #nav{align-items:center;gap:8px}
+  #nav button{min-height:44px;padding:8px 12px;font-size:clamp(.73rem,3vw,.95rem)}
+  #nav #playBtn{border:0;flex:0 0 48px;width:48px;height:48px;padding:0;color:#241602;font-size:1rem;background:radial-gradient(circle at center,var(--gold) 63%,transparent 65%),conic-gradient(var(--gold2) var(--progress,0%),#8c5a24 0)}
+  #nav #playBtn:disabled{opacity:.45}
+  #playLabel{font-size:.78rem;margin-top:3px;color:var(--cream)}
 </style>
 </head>
 <body>
@@ -63,8 +71,10 @@
     <div id="sub"></div>
     <div id="nav">
       <button id="prev">‹</button>
+      <button id="playBtn" disabled>▶</button>
       <button id="next">›</button>
     </div>
+    <div id="playLabel" aria-live="polite"></div>
   </div>
 
   <audio id="narration" preload="auto"></audio>
@@ -83,6 +93,7 @@
 import { setupStoryLighting, prepareStoryModel } from "./lighting.js";
 import { getStoryBounds } from "./model-bounds.js";
 import { startStorySequence } from "./story-sequence.js";
+import { createPage2Sequence } from "./page2-sequence.js?v=p2-preview1";
 const THREE = await import("three");
 const { GLTFLoader } = await import("three/addons/loaders/GLTFLoader.js");
 const { DRACOLoader } = await import("three/addons/loaders/DRACOLoader.js");
@@ -102,26 +113,101 @@ const noteEl = document.getElementById("note");
 const prev = document.getElementById("prev");
 const next = document.getElementById("next");
 let muted = false;
+const playBtn = document.getElementById('playBtn');
+const playLabel = document.getElementById('playLabel');
+const playerText = () => lang === 'bm' ? ['Main', 'Jeda', 'Main semula', 'Audio gagal dimuatkan. Cuba lagi.'] : ['Play', 'Pause', 'Replay', 'Audio could not load. Try again.'];
+let playing = false, ready = false, finished = false, presented = false, drewModel = false, storyTime = 0;
+let loadRevision = 0, transfer = null, activeClips = [], pendingPlayback = 0;
+function paintPlayback() {
+  const label = playerText()[playing ? 1 : finished ? 2 : 0];
+  playBtn.disabled = !ready || !!page2Preview;
+  playBtn.textContent = playing ? 'Ⅱ' : finished ? '↻' : '▶';
+  playBtn.setAttribute('aria-label',label);
+  playLabel.textContent = label;
+}
+function pausePlayback() {
+  ++pendingPlayback;
+  playing = false;
+  audio.pause();
+  paintPlayback();
+}
+function selectClips(p, exported) {
+  if (p.page !== 3 || p.arBaked) return exported;
+  const names = ['Kedipan','Anggukan kepala','Animation','Ayam menoleh kiri dan kanan','Bercerita dengan tongkat',
+    'Frustrated complaint | body • 6s loop.001','Frustrated complaint | face • 6s loop.001',
+    'Frustrated complaint | body • 6s loop','Frustrated complaint | face • 6s loop'];
+  const map = new Map(exported.map(c => [c.name,c]));
+  return names.every(n => map.has(n)) ? names.map(n => map.get(n)) : exported.slice(0,1);
+}
+function setupActions(p) {
+  if (!currentObj || !activeClips.length || CONFIG.animClip < 0) return;
+  if (mixer) { mixer.stopAllAction(); mixer.uncacheRoot(currentObj); }
+  mixer = new THREE.AnimationMixer(currentObj);
+  const speed = CONFIG.animSpeed || 1;
+  if ((p.page === 2 || p.arBaked) && activeClips.length === 1) {
+    const action = mixer.clipAction(activeClips[0]).setLoop(THREE.LoopOnce,1);
+    action.setEffectiveTimeScale(1);
+    action.clampWhenFinished = true;
+    action.play();
+  } else if (!startStorySequence(THREE,mixer,activeClips,speed,true)) {
+    activeClips.forEach(c => mixer.clipAction(c).setLoop(THREE.LoopRepeat,Infinity).setEffectiveTimeScale(speed).play());
+  }
+  mixer.update(0);
+}
 
 // ---------- three 场景 ----------
 const canvas = document.getElementById("scene");
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
-renderer.setSize(innerWidth, innerHeight);
+renderer.setSize(canvas.clientWidth,canvas.clientHeight,false);
 const scene = new THREE.Scene();
 const lighting = setupStoryLighting(THREE, renderer, scene);
-const camera = new THREE.PerspectiveCamera(50, innerWidth / innerHeight, 0.01, 500);
+const camera = new THREE.PerspectiveCamera(50, canvas.clientWidth / Math.max(1,canvas.clientHeight), 0.01, 500);
 camera.position.set(0, 0.6, 5);
 
 const turntable = new THREE.Group();
 scene.add(turntable);
+
+canvas.addEventListener('webglcontextlost', event => {
+  event.preventDefault();
+  ++loadRevision;
+  transfer?.abort();
+  clearTimeout(slowTimer);
+  ready = false;
+  pausePlayback();
+  noteEl.textContent = lang === 'bm' ? 'Paparan 3D terhenti.' : 'The 3D display stopped.';
+  noteEl.style.display = 'block';
+  const retry = document.createElement('button');
+  retry.className = 'pill';
+  retry.textContent = T.retry;
+  retry.onclick = () => location.reload();
+  noteEl.append(document.createElement('br'),retry);
+});
 
 const dracoLoader = new DRACOLoader();
 dracoLoader.setDecoderPath("./libs/three.js-r132/examples/js/libs/draco/gltf/");
 const loader = new GLTFLoader();
 loader.setDRACOLoader(dracoLoader);
 
-let currentObj = null, mixer = null, life = null, framedSize = null;
+let currentObj = null, mixer = null, life = null, framedSize = null, page2Preview = null;
+const previewPage2Sequence = params.get("preview") === "p2-sequence";
+let previewPlaying = true, previewPanel, previewRange, previewClock, previewPlay;
+function showPage2PreviewControls(sequence) {
+  if (!previewPanel) {
+    previewPanel = document.createElement("div");
+    previewPanel.style.cssText = "position:fixed;z-index:1000;left:12px;bottom:12px;right:12px;width:max-content;max-width:calc(100% - 24px);box-sizing:border-box;padding:8px;background:#15130fee;color:white;border-radius:10px;display:flex;align-items:center;gap:6px;font:12px system-ui";
+    previewPanel.innerHTML = '<button type="button">Jeda babak</button><button type="button">Mula semula</button><input type="range" min="0" step="0.01" aria-label="Masa babak" style="width:100px;min-width:40px;flex-shrink:1"><output style="min-width:3.7em;white-space:nowrap"></output>';
+    document.body.appendChild(previewPanel);
+    const [play, restart, range, clock] = previewPanel.children;
+    previewRange = range; previewClock = clock; previewPlay = play;
+    play.onclick = () => { if (!page2Preview) return; if (page2Preview.time >= page2Preview.duration) page2Preview.reset(); previewPlaying = !previewPlaying; };
+    restart.onclick = () => { page2Preview?.reset(); previewPlaying = true; };
+    range.oninput = () => { previewPlaying = false; page2Preview?.seek(Number(range.value)); };
+  }
+  previewPanel.style.display = "flex";
+  previewRange.max = sequence.duration;
+  previewPlaying = true;
+}
 
 /* ---------------- 镜头：固定机位 + 绕模型 orbit + 捏合缩放 ---------------- */
 const orbit = { tx: 0, ty: 0.4, tz: 0, dist: 3.5, min: 0.4, max: 14, az: 0, el: 18 };
@@ -199,10 +285,9 @@ function solidify(obj) {
 
 /* ---------------- 手势 ---------------- */
 const IDLE_MS = 5000;
-let autoRot = true, lastInteract = performance.now();
 const pointers = new Map();
 let pinchPrev = 0;
-function markInteract() { lastInteract = performance.now(); autoRot = false; returning = false; }
+function markInteract() { returning = false; }
 function onUI(e) {
   const t = e.target;
   if (!t || !t.closest) return false;
@@ -243,7 +328,6 @@ function onMove(e) {
 function onUp(e) {
   pointers.delete(e.pointerId);
   if (pointers.size < 2) pinchPrev = 0;
-  lastInteract = performance.now();
 }
 document.addEventListener("pointerdown", onDown, { passive: false });
 document.addEventListener("pointermove", onMove, { passive: false });
@@ -263,21 +347,41 @@ let lastTick = performance.now();
 function animLoop(now) {
   const dt = Math.min((now - lastTick) / 1000, 0.12);
   lastTick = now;
-  if (mixer) mixer.update(dt);
-  if (life) life.update(dt, now / 1000);
-  if (!autoRot && now - lastInteract > IDLE_MS) { autoRot = true; goHome(); }
-  if (autoRot) {
-    if (returning) stepHome(dt);
-    turntable.rotation.y += 0.35 * dt;
+  const timed = playing || (finished && storyTime < audio.currentTime);
+  const elapsed = timed ? (audio.getAttribute('src') ? Math.max(0,audio.currentTime - storyTime) : dt) : 0;
+  if (elapsed > 0) {
+    storyTime += elapsed;
+    if (!page2Preview) mixer?.update(elapsed);
+    life?.update(elapsed, storyTime);
   }
+  const progress = audio.duration > 0 ? 100 * audio.currentTime / audio.duration : 0;
+  playBtn.style.setProperty('--progress',progress + '%');
+  if (page2Preview) {
+    if (previewPlaying) page2Preview.update(dt);
+    if (page2Preview.time >= page2Preview.duration) previewPlaying = false;
+    previewRange.value = page2Preview.time;
+    previewClock.textContent = page2Preview.time.toFixed(1) + ' s';
+    previewPlay.textContent = previewPlaying ? 'Jeda babak' : 'Mainkan babak';
+  }
+  if (returning) stepHome(dt);
   renderer.render(scene, camera);
+  if (currentObj && !presented && drewModel && !renderer.getContext().isContextLost()) {
+    presented = true;
+    const revision = loadRevision;
+    requestAnimationFrame(() => {
+      if (revision !== loadRevision || renderer.getContext().isContextLost()) return;
+      ready = true;
+      noteEl.style.display = 'none';
+      paintPlayback();
+    });
+  }
   requestAnimationFrame(animLoop);
 }
 requestAnimationFrame(animLoop);
 
 window.addEventListener("resize", () => {
-  renderer.setSize(innerWidth, innerHeight);
-  camera.aspect = innerWidth / innerHeight;
+  renderer.setSize(canvas.clientWidth,canvas.clientHeight,false);
+  camera.aspect = canvas.clientWidth / Math.max(1,canvas.clientHeight);
   camera.updateProjectionMatrix();
   setTimeout(fitCamera, 200);
 });
@@ -289,16 +393,26 @@ function applyStrings() {
   subEl.textContent = T.viewerHint;
   prev.textContent = T.prev;
   next.textContent = T.next;
+  document.documentElement.lang = lang === 'bm' ? 'ms' : lang;
+  paintPlayback();
   document.title = CONFIG.bookTitle + " · 3D";
 
   const langbar = document.getElementById("langbar");
-  langbar.innerHTML = "";
+  langbar.replaceChildren();
   CONFIG.languages.forEach(L => {
-    const b = document.createElement("button");
-    b.className = "pill" + (L.code === lang ? " on" : "");
+    const b = document.createElement('button');
+    b.className = 'pill' + (L.code === lang ? ' on' : '');
     b.textContent = L.label;
-    b.onclick = () => { localStorage.setItem("lang", L.code); location.href = "viewer.html?page=" + page + "&lang=" + L.code; };
-    langbar.appendChild(b);
+    b.setAttribute('aria-pressed',String(L.code === lang));
+    b.onclick = () => {
+      if (L.code === lang) return;
+      const url = new URL(location.href);
+      url.searchParams.set('page',page);
+      url.searchParams.set('lang',L.code);
+      localStorage.setItem('lang',L.code);
+      location.href = url.href;
+    };
+    langbar.append(b);
   });
 
   const homeBtn = document.getElementById("homeBtn");
@@ -306,16 +420,18 @@ function applyStrings() {
     homeBtn.style.display = "none";
   } else {
     homeBtn.style.display = "";
-    homeBtn.href = "ar.html?lang=" + lang;
+    homeBtn.href = "index.html?lang=" + lang;
   }
 }
 
-document.addEventListener("visibilitychange", () => { if (document.hidden) audio.pause(); });
-window.addEventListener("pagehide", () => { audio.pause(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) pausePlayback(); });
+window.addEventListener('pagehide', pausePlayback);
 
 /* ---------------- 加载 & 渲染 ---------------- */
 let slowTimer = null;
 function disposeCurrent() {
+  page2Preview = null;
+  if (previewPanel) previewPanel.style.display = "none";
   if (mixer) { mixer.stopAllAction(); mixer = null; }
   if (life) {
     if (life.points) {
@@ -330,23 +446,44 @@ function disposeCurrent() {
   }
   if (currentObj) {
     turntable.remove(currentObj);
-    currentObj.traverse(o => {
-      if (o.isMesh) {
-        o.geometry && o.geometry.dispose();
-        const mats = Array.isArray(o.material) ? o.material : [o.material];
-        mats.forEach(m => {
-          if (!m) return;
-          Object.values(m).forEach(v => { if (v && v.isTexture) v.dispose(); });
-          m.dispose && m.dispose();
-        });
-      }
-    });
+    disposeModel(currentObj);
     currentObj = null;
+    renderer.renderLists.dispose();
   }
+}
+function disposeModel(model) {
+  const geometries = new Set(), materials = new Set(), textures = new Set(), skeletons = new Set(), images = new Set();
+  model.traverse(o => {
+    if (!o.isMesh) return;
+    if (o.geometry) geometries.add(o.geometry);
+    if (o.skeleton) skeletons.add(o.skeleton);
+    for (const m of (Array.isArray(o.material) ? o.material : [o.material])) if (m) materials.add(m);
+  });
+  for (const g of geometries) g.dispose();
+  for (const s of skeletons) s.dispose?.();
+  for (const m of materials) {
+    for (const v of Object.values(m)) if (v?.isTexture) textures.add(v);
+    m.dispose();
+  }
+  for (const t of textures) {
+    if (t.image?.close) images.add(t.image);
+    t.dispose();
+  }
+  for (const image of images) image.close();
 }
 
 function renderPage() {
+  const revision = ++loadRevision;
+  transfer?.abort();
+  const controller = transfer = new AbortController();
+  ready = presented = drewModel = finished = false;
+  storyTime = 0;
+  pausePlayback();
   const p = CONFIG.pages[page - 1];
+  const modelPath = page === 2 && previewPage2Sequence ? p.model : p.arModel || p.model;
+  if (p.audio[lang]) audio.src = p.audio[lang];
+  else audio.removeAttribute('src');
+  audio.load();
   const label = T.pageWord + " " + page + " / " + total;
   titleEl.textContent = label;
   subEl.textContent = p.content[lang === "bm" ? "ms" : lang === "dsn" ? "ds" : lang].title;
@@ -360,7 +497,7 @@ function renderPage() {
   noteEl.style.display = "block";
   noteEl.innerHTML = T.loading;
   camReady = false; userZoom = false;
-  autoRot = true;
+  returning = false;
   turntable.rotation.y = 0;
   disposeCurrent();
 
@@ -371,12 +508,12 @@ function renderPage() {
     }
   }, 6000);
 
-  loader.load(
-    p.model,
-    (gltf) => {
-      noteEl.style.display = "none";
+  function loaded(gltf) {
+      if (revision !== loadRevision) { disposeModel(gltf.scene); return; }
+      clearTimeout(slowTimer);
       const obj = gltf.scene;
       prepareStoryModel(obj);
+      if (page === 3 || p.arBaked) obj.traverse(n => { if (n.isSkinnedMesh) n.frustumCulled = false; });
       lighting.setPage(p.page);
       // 以包围盒中心为转台圆心
       const box = getStoryBounds(THREE, obj);
@@ -386,17 +523,22 @@ function renderPage() {
       solidify(obj);
       turntable.add(obj);
       currentObj = obj;
+      obj.traverse(n => {
+        if (!n.isMesh) return;
+        const original = n.onAfterRender;
+        n.onAfterRender = function(...args) {
+          original.apply(this,args);
+          if (revision === loadRevision) drewModel = true;
+        };
+      });
 
-      const clips = gltf.animations || [];
-      if (clips.length && CONFIG.animClip >= 0) {
+      const clips = activeClips = selectClips(p,gltf.animations || []);
+      if (clips.length && page === 2 && previewPage2Sequence) {
         mixer = new THREE.AnimationMixer(obj);
-        if (!startStorySequence(THREE, mixer, clips, CONFIG.animSpeed || 1)) {
-          const clip = clips[Math.min(CONFIG.animClip, clips.length - 1)];
-          const act = mixer.clipAction(clip);
-          act.timeScale = CONFIG.animSpeed || 1;
-          act.play();
-        }
+        page2Preview = createPage2Sequence(THREE, obj, mixer, clips);
+        if (page2Preview) showPage2PreviewControls(page2Preview);
       }
+      if (!page2Preview) setupActions(p);
 
       // 生命感层：树叶轻摆 + 呼吸 + 浮尘
       const size = framedSize;
@@ -409,45 +551,81 @@ function renderPage() {
         });
       }
       fitCamera();
-    },
-    (ev) => {
-      if (ev && ev.total) {
-        const pct = Math.round(ev.loaded / ev.total * 100);
-        noteEl.innerHTML = T.loading + " " + pct + "%";
-      }
-    },
-    (err) => {
+  }
+  function failed(err) {
+      if (revision !== loadRevision || err.name === 'AbortError') return;
+      clearTimeout(slowTimer);
       console.error("viewer load failed", err);
       noteEl.style.display = "block";
       noteEl.innerHTML = T.loadFail + "<br><button id='retry' class='pill' style='margin-top:12px'>" +
                         T.retry + "</button>";
       const r = document.getElementById("retry");
       if (r) r.onclick = () => { noteEl.style.display = "none"; renderPage(); };
-    }
-  );
-
-  if (p.audio[lang]) {
-    audio.src = p.audio[lang];
-    audio.currentTime = 0;
-    if (!muted) audio.play().catch(() => {});
   }
+  const url = new URL(modelPath,location.href);
+  fetch(url,{signal:controller.signal}).then(async response => {
+    if (!response.ok) throw new Error('HTTP '+response.status);
+    const totalBytes = Number(response.headers.get('Content-Length'));
+    if (!totalBytes || !response.body) return response.arrayBuffer();
+    let read = 0;
+    const progress = new TransformStream({ transform(chunk,stream) {
+      read += chunk.byteLength;
+      if (revision === loadRevision) noteEl.textContent = T.loading + ' ' + Math.min(100,Math.round(read / totalBytes * 100)) + '%';
+      stream.enqueue(chunk);
+    }});
+    return new Response(response.body.pipeThrough(progress)).arrayBuffer();
+  }).then(buffer => {
+    if (revision !== loadRevision) return;
+    loader.parse(buffer,new URL('.',url).href,loaded,failed);
+  }).catch(failed);
   prev.disabled = page === 1;
   next.disabled = page === total;
 }
 
-prev.onclick = () => { if (page > 1) { page--; renderPage(); } };
-next.onclick = () => { if (page < total) { page++; renderPage(); } };
+function selectPage(n) {
+  if (n < 1 || n > total || n === page) return;
+  page = n;
+  const url = new URL(location.href);
+  url.searchParams.set('page',n);
+  history.replaceState(null,'',url);
+  renderPage();
+}
+prev.onclick = () => selectPage(page-1);
+next.onclick = () => selectPage(page+1);
+audio.addEventListener('ended', () => {
+  if (!playing) return;
+  finished = true;
+  pausePlayback();
+});
+playBtn.onclick = async () => {
+  if (!ready || page2Preview) return;
+  if (playing) { pausePlayback(); return; }
+  const revision = ++pendingPlayback;
+  if (finished) {
+    storyTime = 0;
+    if (audio.getAttribute('src')) audio.currentTime = 0;
+    setupActions(CONFIG.pages[page-1]);
+    finished = false;
+  }
+  playing = true;
+  paintPlayback();
+  if (!audio.getAttribute('src')) return;
+  try { await audio.play(); }
+  catch (e) {
+    if (revision !== pendingPlayback) return;
+    pausePlayback();
+    playLabel.textContent = playerText()[3];
+  }
+};
 
 document.getElementById("soundBtn").onclick = () => {
   muted = !muted;
   audio.muted = muted;
   document.getElementById("soundBtn").textContent = muted ? "🔇" : "🔊";
-  if (!muted && audio.paused && !audio.ended) audio.play().catch(() => {});
+  document.getElementById('soundBtn').setAttribute('aria-pressed',String(muted));
 };
 
 document.getElementById("viewReset").onclick = () => {
-  lastInteract = performance.now();
-  autoRot = true;
   turntable.rotation.y = 0;
   goHome();
 };
