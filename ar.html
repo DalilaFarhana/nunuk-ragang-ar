@@ -20,7 +20,9 @@
      Any !important width/height here breaks that maths and pushes the feed off-centre. */
   #ar-container{position:fixed;inset:0;width:100vw;height:100vh;height:100dvh;z-index:1;
             background:#000;touch-action:none;overflow:hidden}
-  #ar-container video{position:absolute;display:block;background:#000}
+  /* MindAR sets a negative inline z-index; keep video above the black stage
+     and below WebGL to avoid an iOS compositor dropping the camera layer. */
+  #ar-container video{position:absolute;display:block;background:#000;z-index:0!important;pointer-events:none}
   #ar-container canvas{position:absolute;display:block;z-index:2}
 
   .icon-btn{display:inline-grid;place-items:center;width:48px;height:48px;border-radius:50%;
@@ -261,7 +263,7 @@
 </section>
 
 <div id="dbg"></div>
-<audio id="narration" preload="auto"></audio>
+<audio id="narration" preload="none"></audio>
 
 <script src="config.js?v=ar12-light"></script>
 <script src="life.js?v=life1"></script>
@@ -361,10 +363,7 @@ function changeLanguage(code) {
   try { localStorage.setItem("lang", lang); } catch (_) {}
   applyStrings();
   if (captionPage) playNarration(captionPage);
-  if (arReady) {
-    if (!activePage) setScanHint(true);
-    prefetchAudio();
-  }
+  if (arReady && !activePage) setScanHint(true);
 }
 
 function showSheet(id) {
@@ -414,39 +413,40 @@ function setViewfinder(on) {
 function setModelLoading(on) { $("modelLoading").hidden = !on; }
 
 // ---------- 音频 ----------
-function playNarration(pageNo) {
-  const p = CONFIG.pages[pageNo - 1];
-  const src = p && p.audio[lang];
-  if (!src) return;
-  wantPlay = true;
+let narrationPage = null, silentAudioUrl = null;
 
-  const start = () => { if (wantPlay && !muted && audio.getAttribute("src") === src) audio.play().catch(() => {}); };
-
-  if (audio.getAttribute("src") === src) {
-    audio.currentTime = 0;
-    start();
-    updatePlayUI();
-    return;
-  }
-  audio.pause();
-  audio.src = src;
-  audio.load();
-  let fired = false;
-  const once = () => { if (fired) return; fired = true; audio.removeEventListener("canplay", once); audio.removeEventListener("loadeddata", once); start(); };
-  audio.addEventListener("canplay", once);
-  audio.addEventListener("loadeddata", once);
-  setTimeout(() => { if (!fired) { fired = true; start(); } }, 400);
-  updatePlayUI();
+function unlockNarration() {
+  // Prime this media element in the Start gesture, with zero-valued samples.
+  // No narration is fetched or played during camera startup.
+  if (silentAudioUrl || audio.getAttribute("src")) return;
+  const wave = new Uint8Array(44 + 1600);
+  const v = new DataView(wave.buffer);
+  const put = (offset, word) => wave.set(Array.from(word, c => c.charCodeAt(0)), offset);
+  put(0, "RIFF"); v.setUint32(4, wave.length - 8, true); put(8, "WAVEfmt ");
+  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, 8000, true); v.setUint32(28, 16000, true);
+  v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+  put(36, "data"); v.setUint32(40, wave.length - 44, true);
+  silentAudioUrl = URL.createObjectURL(new Blob([wave], { type: "audio/wav" }));
+  audio.src = silentAudioUrl;
+  audio.play().catch(() => {});
 }
 
-function prefetchAudio() {
-  const list = CONFIG.pages.map(p => p.audio && p.audio[lang]).filter(Boolean);
-  let i = 0;
-  (function next() {
-    if (i >= list.length) return;
-    const u = list[i++];
-    fetch(u, { cache: "force-cache" }).catch(() => {}).finally(() => setTimeout(next, 120));
-  })();
+function resumeNarration() {
+  if (!wantPlay || muted || !captionPage || captionPage !== activePage || narrationPage !== captionPage) return;
+  audio.play().catch(() => {});
+}
+
+function playNarration(pageNo) {
+  if (pageNo !== captionPage || pageNo !== activePage) return;
+  const src = CONFIG.pages[pageNo - 1]?.audio?.[lang];
+  if (!src) return;
+  narrationPage = pageNo;
+  wantPlay = true;
+  if (audio.getAttribute("src") === src) audio.currentTime = 0;
+  else { audio.pause(); audio.src = src; }
+  resumeNarration();
+  updatePlayUI();
 }
 function updatePlayUI() {
   const playing = !audio.paused && !audio.ended;
@@ -459,8 +459,8 @@ function updatePlayUI() {
 
 // ---------- 模型：锁定在识别到的书页上 ----------
 const cache = new Map();   // pageNo -> { wrapper, model, mixer, clips, anim }
-const pendingLoads = new Map();  // pageNo -> Promise（避免重复识别时并发下载）
-let currentItem = null;
+const pendingLoads = new Map();  // one model decode per page
+const modelTransfers = new Map();
 let shownPage = 0;
 const USE_LRU = 2;         // 内存里最多同时保留 2 个模型
 
@@ -552,7 +552,9 @@ function loadPageModel(pageNo) {
   const pageData = CONFIG.pages[pageNo - 1];
   const anchor = anchors[pageNo - 1];
   if (!pageData || !anchor) return Promise.reject(new Error("no page"));
-  if (pendingLoads.has(pageNo)) return pendingLoads.get(pageNo);   // 重复识别不重复下载
+  if (pendingLoads.has(pageNo) && !modelTransfers.get(pageNo)?.signal.aborted) return pendingLoads.get(pageNo);
+  const controller = new AbortController();
+  modelTransfers.set(pageNo, controller);
 
   const task = (async () => {
     const onProgress = (loaded, total) => {
@@ -565,7 +567,8 @@ function loadPageModel(pageNo) {
         label.textContent = T.loading + " " + (loaded / 1048576).toFixed(1) + " MB";
       }
     };
-    const buf = pageNo === 3 ? await takePage3Bytes(onProgress) : await fetchModel(arModelPath(pageData), onProgress);
+    const buf = pageNo === 3 ? await takePage3Bytes(onProgress) : await fetchModel(arModelPath(pageData), onProgress, controller.signal);
+    if (controller.signal.aborted) throw abortedModel();
 
     const gltf = await new Promise((resolve, reject) => {
       let done = false;
@@ -583,6 +586,10 @@ function loadPageModel(pageNo) {
     });
 
     const model = gltf.scene;
+    if (controller.signal.aborted) {
+      disposeItem({ model, wrapper: new THREE.Group() });
+      throw abortedModel();
+    }
     prepareStoryModel(model);
     // Page 3's exported character bounds are in the bind pose, far from the
     // animated meshes. Three.js r132 can incorrectly cull them as the page turns.
@@ -629,19 +636,38 @@ function loadPageModel(pageNo) {
     return item;
   })();
 
-  const guarded = task.finally(() => pendingLoads.delete(pageNo));
+  const guarded = task.finally(() => {
+    if (pendingLoads.get(pageNo) === guarded) pendingLoads.delete(pageNo);
+    if (modelTransfers.get(pageNo) === controller) modelTransfers.delete(pageNo);
+  });
   pendingLoads.set(pageNo, guarded);
   return guarded;
 }
 
-function fetchModel(url, onProgress) {
+function abortedModel() { return new DOMException("A different page was selected", "AbortError"); }
+
+function prioritiseModel(pageNo) {
+  for (const [other, controller] of modelTransfers) if (other !== pageNo) controller.abort();
+  if (pageNo !== 3 && page3Transfer) {
+    const old = page3Transfer;
+    page3Transfer = null;
+    old.controller.abort();
+  }
+}
+
+function fetchModel(url, onProgress, signal) {
   return new Promise((resolve, reject) => {
+    if (signal?.aborted) { reject(abortedModel()); return; }
     const x = new XMLHttpRequest();
     x.open("GET", url, true);
     x.responseType = "arraybuffer";
+    const abort = () => x.abort();
+    const finish = (fn, value) => { signal?.removeEventListener("abort", abort); fn(value); };
+    signal?.addEventListener("abort", abort, { once: true });
     x.onprogress = (e) => onProgress(e.loaded, e.lengthComputable ? e.total : 0);
-    x.onload = () => (x.status >= 200 && x.status < 300 ? resolve(x.response) : reject(new Error("HTTP_" + x.status)));
-    x.onerror = () => reject(new Error("MODEL_NETWORK"));
+    x.onload = () => x.status >= 200 && x.status < 300 ? finish(resolve, x.response) : finish(reject, new Error("HTTP_" + x.status));
+    x.onerror = () => finish(reject, new Error("MODEL_NETWORK"));
+    x.onabort = () => finish(reject, abortedModel());
     x.send();
   });
 }
@@ -651,7 +677,8 @@ let page3Transfer = null;
 function startPage3Transfer() {
   if (page3Transfer) return page3Transfer;
   const model = CONFIG.pages[2].model;
-  const transfer = { progress: null, onProgress: null, promise: null };
+  const transfer = { progress: null, onProgress: null, promise: null, controller: new AbortController() };
+  const signal = transfer.controller.signal;
   const progress = (loaded, total) => {
     transfer.progress = [loaded, total];
     transfer.onProgress?.(loaded, total);
@@ -659,18 +686,21 @@ function startPage3Transfer() {
   transfer.promise = (async () => {
     if (typeof DecompressionStream === "function") {
       try {
-        const compressed = await fetchModel(model + ".gz", progress);
+        const compressed = await fetchModel(model + ".gz", progress, signal);
         const signature = new Uint8Array(compressed, 0, Math.min(4, compressed.byteLength));
         if (signature[0] === 0x1f && signature[1] === 0x8b) {
           const stream = new Blob([compressed]).stream().pipeThrough(new DecompressionStream("gzip"));
-          return await new Response(stream).arrayBuffer();
+          const buffer = await new Response(stream).arrayBuffer();
+          if (signal.aborted) throw abortedModel();
+          return buffer;
         }
         if (signature.length === 4 && new DataView(compressed).getUint32(0, true) === 0x46546c67) return compressed;
       } catch (error) {
+        if (signal.aborted) throw abortedModel();
         console.warn("Page 3 compressed transfer unavailable; using original GLB.", error);
       }
     }
-    return fetchModel(model, progress);
+    return fetchModel(model, progress, signal);
   })().catch(error => {
     if (page3Transfer === transfer) page3Transfer = null;
     throw error;
@@ -689,7 +719,7 @@ async function takePage3Bytes(onProgress) {
 
 function prewarmPage3() {
   const connection = navigator.connection;
-  if (connection?.saveData || /(^slow-|2g|3g)/.test(connection?.effectiveType || "")) return;
+  if (connection?.saveData || connection?.effectiveType !== "4g" || (connection.downlink || 0) < 10) return;
   if (!arReady || document.hidden || activePage || cache.has(3) || pendingLoads.has(3)) return;
   startPage3Transfer().promise.catch(() => {});
 }
@@ -706,11 +736,6 @@ function selectPage3Clips(clips) {
   const byName = new Map(clips.map(clip => [clip.name, clip]));
   const selected = sceneActions.map(name => byName.get(name)).filter(Boolean);
   return selected.length === sceneActions.length ? selected : clips.slice(0, 1);
-}
-
-function playAnim(item) {
-  if (CONFIG.animClip < 0) return;
-  item.clips.forEach(c => item.mixer.clipAction(c).reset().play());
 }
 
 function showItem(pageNo) {
@@ -765,6 +790,7 @@ async function onFound(ai) {
     wasHidden = true;
   }
   activePage = pageNo;
+  prioritiseModel(pageNo);
 
   showBadge(pageNo);
 
@@ -795,30 +821,32 @@ async function onFound(ai) {
   $("hint").dataset.retry = "";
   setModelLoading(false);
 
-  // 换页才重播旁白；同页重新识别则接着听
-  if (pageNo !== shownPage) {
-    shownPage = pageNo;
-    playNarration(pageNo);
-    resetView(item);
-  } else if (wantPlay && !muted && audio.paused && audio.src) {
-    audio.play().catch(() => {});
-  }
-  if (wasHidden) resetView(item);
+  if (pageNo !== shownPage || wasHidden) resetView(item);
+  shownPage = pageNo;
   wasHidden = false;
   applyPivot(item);
   showItem(pageNo);
-  setStoryHUD(pageNo);
   trimCache(pageNo);
-  prefetchNeighbours(pageNo);
 }
 
-// 翻到某页后，优先把相邻两页放进缓存 → 下次翻页几乎秒出
-function prefetchNeighbours(n) {
-  if (navigator.connection?.saveData) return;
-  const k = n + 1;
-  if (k > CONFIG.pages.length || cache.has(k) || pendingLoads.has(k)) return;
-  if (k === 3) startPage3Transfer().promise.catch(() => {});
-  else if (!page3Transfer) fetch(arModelPath(CONFIG.pages[k - 1]), { cache: "force-cache" }).catch(() => {});
+let awaitingPaint = false;
+function afterModelRender() {
+  const pageNo = activePage;
+  if (!arReady || !pageNo || shownPage !== pageNo || captionPage === pageNo || awaitingPaint || document.hidden) return;
+  const item = cache.get(pageNo);
+  if (!item?.wrapper.visible || !item.wrapper.parent?.visible || !renderer.info.render.calls || renderer.getContext().isContextLost()) return;
+  const revision = scanRevision;
+  awaitingPaint = true;
+  // The model has submitted visible draw calls. Give the browser the rest of
+  // this frame to present it before enabling controls or requesting narration.
+  requestAnimationFrame(() => {
+    awaitingPaint = false;
+    if (revision !== scanRevision || activePage !== pageNo || shownPage !== pageNo || captionPage === pageNo || document.hidden ||
+        !arReady || !item.wrapper.visible || !item.wrapper.parent?.visible || renderer.getContext().isContextLost()) return;
+    setStoryHUD(pageNo);
+    if (narrationPage !== pageNo) playNarration(pageNo);
+    else resumeNarration();
+  });
 }
 
 function onLost(ai) {
@@ -871,48 +899,135 @@ function showError(e) {
 }
 
 let arReady = false;
-let camWatchTimer = 0;
-let restartingCam = false;
+let camWatchTimer = 0, cameraProbe = null;
+let restartingCam = false, automaticCameraRetryUsed = false, manualCameraRetry = false;
+let blackProbe = null;
 
 function cameraEl() { return document.querySelector("#ar-container video"); }
 
-// 手机常见问题：切到别的 App 再回来 / 浏览器回收相机 → 画面全黑。
-// 这里每 1.2 秒检查一次：视频被暂停就重新 play，track 已结束就整块重启相机。
-function startCameraWatch() {
+function wakeCamera(video) {
+  if (!video) return;
+  video.muted = true;
+  video.playsInline = true;
+  video.setAttribute("webkit-playsinline", "");
+  video.play().catch(() => {});
+}
+
+function stopCameraWatch() {
   clearInterval(camWatchTimer);
+  if (cameraProbe?.frameId != null) cameraProbe.video.cancelVideoFrameCallback?.(cameraProbe.frameId);
+  cameraProbe = null;
+}
+
+function almostBlack(video) {
+  if (!blackProbe) {
+    const canvas = document.createElement("canvas");
+    canvas.width = 12; canvas.height = 8;
+    blackProbe = canvas.getContext("2d", { willReadFrequently: true });
+  }
+  if (!blackProbe || video.readyState < 2) return false;
+  try {
+    blackProbe.drawImage(video, 0, 0, 12, 8);
+    const pixels = blackProbe.getImageData(0, 0, 12, 8).data;
+    for (let i = 0; i < pixels.length; i += 4) if (Math.max(pixels[i], pixels[i+1], pixels[i+2]) > 5) return false;
+    return true;
+  } catch (_) { return false; }
+}
+
+function startCameraWatch() {
+  stopCameraWatch();
+  const video = cameraEl();
+  if (!video) return;
+  const probe = cameraProbe = { video, lastFrame: performance.now(), time: video.currentTime, dark: 0, bad: 0, frameId: null };
+  if (video.requestVideoFrameCallback) {
+    const frame = () => {
+      if (cameraProbe !== probe) return;
+      probe.lastFrame = performance.now();
+      probe.frameId = video.requestVideoFrameCallback(frame);
+    };
+    probe.frameId = video.requestVideoFrameCallback(frame);
+  }
   camWatchTimer = setInterval(() => {
-    if (restartingCam) return;
-    const v = cameraEl();
-    if (!v) return;
-    if (document.hidden) return;
-    const tracks = v.srcObject && v.srcObject.getVideoTracks ? v.srcObject.getVideoTracks() : [];
-    const dead = tracks.length === 0 || tracks.every(t => t.readyState === "ended");
-    if (dead && arReady) { restartCamera(); return; }
-    if (v.paused && arReady) v.play().catch(() => {});
-    const r = v.getBoundingClientRect();
-    if (v.videoWidth && (r.width < 2 || r.height < 2)) refit();   // 尺寸掉了就重算一次
+    if (document.hidden || !arReady || restartingCam) return;
+    if (cameraEl() !== video) { restartCamera(); return; }
+    const tracks = video.srcObject?.getVideoTracks() || [];
+    const usable = tracks.some(track => track.readyState === "live" && !track.muted && track.enabled);
+    if (video.paused) wakeCamera(video);
+    if (!video.requestVideoFrameCallback && video.currentTime !== probe.time) {
+      probe.lastFrame = performance.now(); probe.time = video.currentTime;
+    }
+    const stalled = performance.now() - probe.lastFrame > 3600;
+    probe.bad = usable && !stalled ? 0 : probe.bad + 1;
+    // Black frames are meaningful after a successful scan, not during startup in a dark room.
+    probe.dark = shownPage && almostBlack(video) ? probe.dark + 1 : 0;
+    if (probe.bad >= 3 || probe.dark >= 3) { restartCamera(); return; }
+    const r = video.getBoundingClientRect();
+    if (video.videoWidth && (r.width < 2 || r.height < 2)) refit();
   }, 1200);
 }
 
+function clearCameraScene() {
+  clearTimeout(hideTimer);
+  ++scanRevision;
+  activePage = null;
+  shownPage = 0;
+  narrationPage = null;
+  prioritiseModel(null);
+  failPage = 0;
+  wasHidden = true;
+  wantPlay = false;
+  audio.pause();
+  showBadge(null);
+  setModelLoading(false);
+  setStoryHUD(null);
+  setViewfinder(false);
+  cache.forEach(it => { it.wrapper.visible = false; });
+  anchors.forEach(a => { a.visible = false; a.group.visible = false; a.presentation.visible = false; });
+}
+
+function cameraRecoveryError(error) {
+  manualCameraRetry = true;
+  showError(error);
+  $("errMsg").textContent = ({
+    en: "The live camera stopped. Tap Try again to reopen the scanner. If you opened this from WhatsApp, try opening the link directly in Safari.",
+    bm: "Suapan kamera terhenti. Tekan Cuba lagi untuk buka semula pengimbas. Jika dibuka dari WhatsApp, cuba buka pautan terus dalam Safari.",
+    dsn: "Suapan kamera terhenti. Tekan Cuba lagi untuk buka semula pengimbas."
+  })[lang];
+}
+
 async function restartCamera() {
-  if (restartingCam || !mindar) return;
+  if (restartingCam || !mindar || !arReady) return;
   restartingCam = true;
   arReady = false;
+  stopCameraWatch();
+  try { mindar.stop(); } catch (_) {}
+  clearCameraScene();
+  if (automaticCameraRetryUsed) {
+    restartingCam = false;
+    cameraRecoveryError(new Error("CAMERA_INTERRUPTED"));
+    return;
+  }
+  automaticCameraRetryUsed = true;
+  $("hint").textContent = T.bootCamera;
+  $("hint").classList.remove("off");
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    cameraRecoveryError(new Error("CAMERA_RECOVERY_TIMEOUT"));
+  }, 15000);
   try {
-    if ($("hint")) { $("hint").textContent = T.bootCamera; $("hint").classList.remove("off"); }
-    try { mindar.stop(); } catch (e) {}
     await new Promise(r => setTimeout(r, 400));
     await mindar.start();
+    if (timedOut) { try { mindar.stop(); } catch (_) {} clearCameraScene(); return; }
     arReady = true;
+    wakeCamera(cameraEl());
     refit();
-    [300, 900, 1800].forEach(t => setTimeout(refit, t));
-    const v = cameraEl();
-    if (v) { v.muted = true; v.setAttribute("playsinline", ""); v.play().catch(() => {}); }
-    setScanHint(true);
-  } catch (e) {
-    console.warn("[AR] camera restart failed", e);
-    showError(e);
+    startCameraWatch();
+    if (!activePage) { setViewfinder(true); setScanHint(true); }
+  } catch (error) {
+    cameraRecoveryError(error);
   } finally {
+    clearTimeout(timer);
     restartingCam = false;
   }
 }
@@ -924,30 +1039,13 @@ function setBoot(label, frac, note) {
   $("bootBar").style.width = pct + "%";
   $("bootPct").textContent = note || (pct + "%");
 }
-function downloadTarget(url) {
-  return new Promise((resolve, reject) => {
-    const x = new XMLHttpRequest();
-    x.open("GET", url, true);
-    x.responseType = "arraybuffer";
-    x.onprogress = (e) => {
-      if (!e.lengthComputable) return setBoot(null, 0.1 + Math.min(0.6, e.loaded / 10485760 * 0.6));
-      const mb = e.loaded / 1048576, total = e.total / 1048576;
-      setBoot(null, 0.06 + (e.loaded / e.total) * 0.70, mb.toFixed(1) + " / " + total.toFixed(0) + " MB");
-    };
-    x.onload = () => (x.status >= 200 && x.status < 300 ? resolve() : reject(new Error("TARGET_HTTP_" + x.status)));
-    x.onerror = () => reject(new Error("TARGET_LOAD_FAILED"));
-    x.ontimeout = () => reject(new Error("TARGET_TIMEOUT"));
-    x.send();
-  });
-}
-
 async function startAR() {
   const okHost = /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
   if (location.protocol !== "https:" && !okHost) return showError(new Error("INSECURE_CONTEXT"));
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return showError(new Error("NotFoundError"));
 
   showSheet("bootSheet");
-  setBoot(T.bootTarget, 0.06);
+  setBoot(T.bootCamera, 0.12);
 
   // 相机迟迟不出画面时给出明确提示，而不是一直干等（含相机授权等待）
   const watchdog = setTimeout(() => {
@@ -958,26 +1056,9 @@ async function startAR() {
   }, 25000);
   window.__arWatchdog = watchdog;
 
-  // 在点击手势里解锁音频，否则自动播放会被拦
-  try {
-    const warm = CONFIG.pages[0] && CONFIG.pages[0].audio[lang];
-    if (warm) {
-      audio.src = warm; audio.currentTime = 0;
-      const pr = audio.play();
-      if (pr && pr.then) pr.then(() => { audio.pause(); audio.currentTime = 0; }).catch(() => {});
-    }
-  } catch (e) {}
+  try { unlockNarration(); } catch (_) {}
 
   try {
-    // 10 MB 的识别数据：显示真实下载进度（失败就让 MindAR 自己去试）
-    if (!window.__targetPrefetched) {
-      try {
-        await downloadTarget("assets/targets/target1.mind");
-        window.__targetPrefetched = true;
-      } catch (e) { console.warn("target prefetch", e); }
-    }
-    setBoot(T.bootCamera, 0.78);
-
     if (!renderer) {
       mindar = new MindARThree({
         container: document.querySelector("#ar-container"),
@@ -1016,12 +1097,19 @@ async function startAR() {
           if (it.life) it.life.update(dt, el);
         });
         renderer.render(scene, camera);
+        afterModelRender();
       });
     }
 
-    await mindar.start();
+    // MindAR loads the target once itself; no preliminary network copy.
+    const starting = mindar.start();
+    const startingVideo = cameraEl();
+    const targetLoading = () => { if (!arReady) setBoot(T.bootTarget, 0.45); };
+    if (startingVideo?.readyState >= 1) targetLoading();
+    else startingVideo?.addEventListener("loadedmetadata", targetLoading, { once: true });
+    await starting;
     arReady = true;
-    setTimeout(prewarmPage3, 1200);
+    setTimeout(prewarmPage3, 4500);
     clearTimeout(watchdog);
     setBoot(T.bootCamera, 1);
     refit();
@@ -1030,7 +1118,7 @@ async function startAR() {
     // 相机 video：有的手机首次 play() 会被拦或在切后台后停住 → 连续重试几次
     const v = document.querySelector("#ar-container video");
     if (v) {
-      v.muted = true; v.setAttribute("playsinline", ""); v.setAttribute("webkit-playsinline", "");
+      wakeCamera(v);
       let tries = 0;
       const kick = () => {
         if (!v.isConnected) return;
@@ -1043,50 +1131,11 @@ async function startAR() {
 
     showSheet(null);
     $("topbar").hidden = false;
-    setViewfinder(true);
-    setScanHint(true);
-    prefetchAudio();
-    prefetchNeighbours(1);   // 只预取相邻页，避免一次拉 29MB
+    if (!activePage) { setViewfinder(true); setScanHint(true); }
   } catch (e) {
+    clearTimeout(watchdog);
     showError(e);
   }
-}
-
-// 后台按顺序把 12 页模型放进浏览器缓存（不解析、不占内存），
-// 这样后面翻到哪页几乎瞬间出模型；用户正在下载的那页优先。
-const prefetchQueue = [];
-let prefetchTimer = 0;
-
-function queuePrefetchAll() {
-  if (navigator.connection && navigator.connection.saveData) return;
-  prefetchQueue.length = 0;
-  for (let i = 1; i <= CONFIG.pages.length; i++) {
-    if (!cache.has(i)) prefetchQueue.push(i);
-  }
-  runPrefetch();
-}
-
-function runPrefetch() {
-  clearTimeout(prefetchTimer);
-  if (prefetchQueue.length === 0) return;
-  if (pendingLoads.size > 0 || cache.size === 0) {          // 用户正在加载时让路
-    prefetchTimer = setTimeout(runPrefetch, 1200);
-    return;
-  }
-  const n = prefetchQueue.shift();
-  if (cache.has(n)) { prefetchTimer = setTimeout(runPrefetch, 400); return; }
-  const p = CONFIG.pages[n - 1];
-  if (!p) return;
-  fetch(arModelPath(p), { cache: "force-cache" })
-    .catch(() => {})
-    .finally(() => { prefetchTimer = setTimeout(runPrefetch, 600); });
-}
-
-function prefetchModel(n) {
-  if (navigator.connection && navigator.connection.saveData) return;
-  const p = CONFIG.pages[n - 1];
-  if (!p) return;
-  setTimeout(() => { fetch(arModelPath(p), { cache: "force-cache" }).catch(() => {}); }, 2000);
 }
 
 // ---------- 手势 ----------
@@ -1162,14 +1211,14 @@ stage.addEventListener("wheel", e => {
 // ---------- 控制条 ----------
 ["play", "pause", "ended"].forEach(ev => audio.addEventListener(ev, updatePlayUI));
 
-document.addEventListener("pointerdown", () => {
-  if (wantPlay && activePage && audio.paused && !muted) audio.play().catch(() => {});
+document.addEventListener("pointerdown", event => {
+  if (!event.target.closest?.("button, a") && audio.paused) resumeNarration();
 }, { passive: true });
 
 $("playBtn").onclick = () => {
-  if (!activePage) return;
+  if (!captionPage || captionPage !== activePage) return;
   if (audio.ended) playNarration(activePage);
-  else if (audio.paused) { wantPlay = true; audio.play().catch(() => {}); }
+  else if (audio.paused) { wantPlay = true; resumeNarration(); }
   else { wantPlay = false; audio.pause(); }
   updatePlayUI();
 };
@@ -1180,8 +1229,9 @@ $("muteBtn").onclick = () => {
   $("muteBtn").setAttribute("aria-pressed", muted);
   $("muteOn").style.display = muted ? "none" : "";
   $("muteOff").style.display = muted ? "" : "none";
+  if (!muted && audio.paused) resumeNarration();
 };
-$("retryBtn").onclick = startAR;
+$("retryBtn").onclick = () => manualCameraRetry ? location.reload() : startAR();
 $("startBtn").onclick = startAR;
 $("hint").onclick = async () => {
   const v = document.querySelector("#ar-container video");
@@ -1207,7 +1257,8 @@ document.addEventListener("visibilitychange", () => {
   }
   // 回到前台：先把视频叫醒，尺寸重算，必要时由 watch 触发重启
   const v = cameraEl();
-  if (v) v.play().catch(() => {});
+  wakeCamera(v);
+  if (arReady && !restartingCam) startCameraWatch();
   setTimeout(refit, 250);
 });
 window.addEventListener("pageshow", () => {
