@@ -319,6 +319,7 @@ const CONFIG = {
     {
       page: 12,
       model: "assets/models/P12.glb",
+      arModel: "assets/models/P12-v2.glb",
       scale: 0.5,
       position: [0, 0, 0.1],
 

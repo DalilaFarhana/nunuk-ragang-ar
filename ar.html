@@ -263,7 +263,7 @@
 <div id="dbg"></div>
 <audio id="narration" preload="auto"></audio>
 
-<script src="config.js"></script>
+<script src="config.js?v=ar12-light"></script>
 <script src="life.js?v=life1"></script>
 
 <script type="importmap">
@@ -546,6 +546,8 @@ function trimCache(keepPage) {
   }
 }
 
+function arModelPath(page) { return page.arModel || page.model; }
+
 function loadPageModel(pageNo) {
   const pageData = CONFIG.pages[pageNo - 1];
   const anchor = anchors[pageNo - 1];
@@ -563,7 +565,7 @@ function loadPageModel(pageNo) {
         label.textContent = T.loading + " " + (loaded / 1048576).toFixed(1) + " MB";
       }
     };
-    const buf = pageNo === 3 ? await takePage3Bytes(onProgress) : await fetchModel(pageData.model, onProgress);
+    const buf = pageNo === 3 ? await takePage3Bytes(onProgress) : await fetchModel(arModelPath(pageData), onProgress);
 
     const gltf = await new Promise((resolve, reject) => {
       let done = false;
@@ -768,6 +770,11 @@ async function onFound(ai) {
 
   let item = cache.get(pageNo);
   if (!item) {
+    // Start Page 12 without holding the previous model's textures on the phone.
+    if (pageNo === 12) for (const [otherPage, previous] of cache) {
+      disposeItem(previous);
+      cache.delete(otherPage);
+    }
     setModelLoading(true);
     $("modelLabel").textContent = T.loading;
     try {
@@ -811,7 +818,7 @@ function prefetchNeighbours(n) {
   const k = n + 1;
   if (k > CONFIG.pages.length || cache.has(k) || pendingLoads.has(k)) return;
   if (k === 3) startPage3Transfer().promise.catch(() => {});
-  else if (!page3Transfer) fetch(CONFIG.pages[k - 1].model, { cache: "force-cache" }).catch(() => {});
+  else if (!page3Transfer) fetch(arModelPath(CONFIG.pages[k - 1]), { cache: "force-cache" }).catch(() => {});
 }
 
 function onLost(ai) {
@@ -1070,7 +1077,7 @@ function runPrefetch() {
   if (cache.has(n)) { prefetchTimer = setTimeout(runPrefetch, 400); return; }
   const p = CONFIG.pages[n - 1];
   if (!p) return;
-  fetch(p.model, { cache: "force-cache" })
+  fetch(arModelPath(p), { cache: "force-cache" })
     .catch(() => {})
     .finally(() => { prefetchTimer = setTimeout(runPrefetch, 600); });
 }
@@ -1079,7 +1086,7 @@ function prefetchModel(n) {
   if (navigator.connection && navigator.connection.saveData) return;
   const p = CONFIG.pages[n - 1];
   if (!p) return;
-  setTimeout(() => { fetch(p.model, { cache: "force-cache" }).catch(() => {}); }, 2000);
+  setTimeout(() => { fetch(arModelPath(p), { cache: "force-cache" }).catch(() => {}); }, 2000);
 }
 
 // ---------- 手势 ----------
