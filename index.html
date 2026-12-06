@@ -1,0 +1,932 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title id="title">Nunuk Ragang · AR</title>
+<link rel="stylesheet" href="styles.css" />
+<style>
+/* --- Grup14 additions --- */
+.title-overlay{position:absolute;inset:0;z-index:4;display:flex;flex-direction:column;
+  justify-content:flex-start;align-items:center;gap:6px;padding:14px 10px;pointer-events:none;
+  transition:opacity .3s ease}
+.title-overlay.hide{opacity:0}
+.cover-title{font-family:Georgia,"Times New Roman",serif;font-weight:800;font-size:1.45rem;line-height:1.1;
+  color:#fdecc2;text-align:center;letter-spacing:.02em;
+  text-shadow:0 2px 0 #7b3f14,0 0 18px rgba(0,0,0,.55)}
+.cover-kicker{font-size:.55rem;letter-spacing:.22em;text-transform:uppercase;color:#ffe9b8;
+  background:rgba(60,30,8,.45);padding:3px 8px;border-radius:999px}
+.brand-text{font-family:Georgia,serif;font-weight:800;letter-spacing:.02em;color:var(--cream);font-size:1.15rem}
+</style>
+</head>
+<body>
+
+<div id="bg-art"></div>
+<div id="bg-mist"></div>
+<div id="mFar" class="m-layer"><svg viewBox="0 0 1440 320" preserveAspectRatio="none" aria-hidden="true"><path d="M0,200 L140,130 L280,180 L420,100 L560,170 L700,90 L840,160 L980,80 L1120,150 L1260,110 L1440,160 L1440,320 L0,320 Z" fill="rgba(96,140,110,.28)"/></svg></div>
+<div id="mMid" class="m-layer"><svg viewBox="0 0 1440 320" preserveAspectRatio="none" aria-hidden="true"><path d="M0,240 L160,180 L320,230 L480,160 L640,220 L800,150 L960,210 L1120,170 L1280,220 L1440,180 L1440,320 L0,320 Z" fill="rgba(51,89,61,.38)"/></svg></div>
+<div id="mNear" class="m-layer"><svg viewBox="0 0 1440 320" preserveAspectRatio="none" aria-hidden="true"><path d="M0,270 L180,220 L360,260 L540,210 L720,250 L900,200 L1080,250 L1260,215 L1440,255 L1440,320 L0,320 Z" fill="rgba(28,58,40,.5)"/></svg></div>
+<div id="bokeh"></div>
+<div id="sparkles"></div>
+<div id="leaves"></div>
+<div id="drops"></div>
+
+<header class="nav-bar">
+<nav class="nav">
+  <a class="brand" href="index.html"><span class="brand-text" id="brandName">Nunuk Ragang</span></a>
+  <div class="nav-links">
+    <a href="#about" data-i18n="aboutNav">Story</a>
+    <a href="#langs" data-i18n="navLangs">Language</a>
+    <a href="#steps" data-i18n="navHelp">How it works</a>
+    <a href="#grid" data-i18n="navPages">Page</a>
+    <a href="#faq" data-i18n="navFaq">FAQ</a>
+  </div>
+  <div class="nav-right">
+    <button class="amb-btn on" id="ambBtn" type="button" aria-pressed="true" title="Background music">
+      <span class="amb-icon" aria-hidden="true">🔊</span>
+    </button>
+    <div class="mini-lang" id="miniLang"></div>
+    <a class="nav-cta" href="ar.html" data-i18n="start">Start scanning</a>
+  </div>
+</nav>
+</header>
+
+<div class="wrap">
+  <div class="hero">
+    <div class="hero-waves" aria-hidden="true">
+      <svg class="wave-a" viewBox="0 0 1200 120" preserveAspectRatio="none"><path d="M0,60 C150,20 300,100 450,60 C600,20 750,100 900,60 C1050,20 1200,100 1200,60 L1200,120 L0,120 Z" fill="rgba(74,144,120,.5)"/></svg>
+      <svg class="wave-b" viewBox="0 0 1200 120" preserveAspectRatio="none"><path d="M0,70 C180,30 360,110 540,70 C720,30 900,110 1080,70 C1140,50 1200,80 1200,70 L1200,120 L0,120 Z" fill="rgba(46,110,74,.6)"/></svg>
+      <svg class="wave-c" viewBox="0 0 1200 120" preserveAspectRatio="none"><path d="M0,55 C120,25 300,90 480,55 C660,20 840,90 1020,55 C1120,35 1200,60 1200,55 L1200,120 L0,120 Z" fill="rgba(233,181,72,.35)"/></svg>
+    </div>
+    <div>
+      <span class="badge" data-i18n="badge">Augmented Reality Storybook</span>
+      <h1><span id="bookTitle">Nunuk</span><span class="accent" id="bookAccent">Ragang</span></h1>
+      <p class="sub" id="bookSub" data-i18n="sub"></p>
+      <div class="actions">
+        <a class="btn btn-primary" id="startBtn" href="ar.html" data-i18n="start">Start scanning</a>
+        <a class="btn btn-ghost" id="viewBtn" href="viewer.html?page=1" data-i18n="view">No book? View in 3D</a>
+      </div>
+      <div class="stats">
+        <div class="stat-card"><div class="ico">📖</div><b id="statPages">0</b> <span data-i18n="statPages">Story Pages</span></div>
+        <div class="stat-card"><div class="ico">📷</div><b id="statLive">0</b> <span data-i18n="statLive">AR Pages Live</span></div>
+        <div class="stat-card"><div class="ico">🗣️</div><b id="statLangs">0</b> <span data-i18n="statLangs">Narration Languages</span></div>
+      </div>
+    </div>
+    <div class="book" id="coverCard" aria-label="Nunuk Ragang book cover">
+      <div class="book-pages"></div>
+      <div class="book-spine"><span class="spine-title">Nunuk Ragang</span></div>
+      <div class="book-front" id="bookFront">
+        <div class="page-layer" id="pageBack"><img id="backImg" src="assets/pages/cover.jpg" alt="Nunuk Ragang cover" onerror="this.src='assets/pages/page1.jpg'"/></div>
+        <div class="page-layer" id="pageLeaf"><img id="leafImg" alt="Nunuk Ragang page"/></div>
+        <div class="title-overlay" id="titleOverlay">
+          <span class="cover-kicker">Sabah · Kadazandusun</span>
+          <span class="cover-title">Nunuk Ragang</span>
+        </div>
+        <button class="pg-btn prev" id="pgPrev" aria-label="Previous page">‹</button>
+        <button class="pg-btn next" id="pgNext" aria-label="Next page">›</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="divider" aria-hidden="true">
+    <svg width="240" height="26" viewBox="0 0 240 26"><g fill="none" stroke="#e9b548" stroke-width="1.3" stroke-linecap="round"><path d="M12 13 H84"/><path d="M156 13 H228"/></g><circle cx="84" cy="13" r="2.2" fill="#33593d"/><circle cx="156" cy="13" r="2.2" fill="#33593d"/><g fill="#e9b548"><path d="M120 4 L124 13 L120 22 L116 13 Z"/><path d="M110 7 C114 11 114 15 110 19 L106 17 C110 13 110 10 110 7 Z"/><path d="M130 7 C126 11 126 15 130 19 L134 17 C130 13 130 10 130 7 Z"/><path d="M114 10 L110 5 L116 8 Z"/><path d="M126 10 L130 5 L124 8 Z"/></g></svg>
+  </div>
+
+  <section id="about" class="reveal">
+    <div class="about-grid">
+      <div class="about-left">
+        <span class="kicker" data-i18n="aboutKicker"></span>
+        <h2 class="about-head" data-i18n="aboutHeadline"></h2>
+        <div class="chars" id="charRow"></div>
+      </div>
+      <div class="about-text">
+        <p class="drop" data-i18n="aboutP1"></p>
+        <p data-i18n="aboutP2"></p>
+        <div class="timeline" id="timeline"></div>
+      </div>
+    </div>
+  </section>
+
+  <h2 id="langs" class="reveal" data-i18n="listenTitle"></h2>
+  <p class="lead reveal" data-i18n="listenSub"></p>
+  <div class="reveal">
+    <div class="lang-tabs" id="langTabs" role="tablist"></div>
+    <div class="lang-panel" id="langPanel"></div>
+  </div>
+
+  <h2 id="steps" class="reveal" data-i18n="howTitle">How it works</h2>
+  <div class="steps reveal">
+    <div class="step">
+      <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.4"/></svg></div>
+      <b data-i18n="s1t"></b><p data-i18n="s1b"></p>
+    </div>
+    <div class="step">
+      <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="7" y="3" width="10" height="18" rx="2"/><path d="M10 7h4M10 11h4M10 15h2"/></svg></div>
+      <b data-i18n="s2t"></b><p data-i18n="s2b"></p>
+    </div>
+    <div class="step">
+      <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 3l2.2 4.6L19 9.2l-3.5 3.3.8 4.9L12 15l-4.3 2.4.8-4.9L5 9.2l4.8-1.6z"/></svg></div>
+      <b data-i18n="s3t"></b><p data-i18n="s3b"></p>
+    </div>
+  </div>
+
+  <h2 id="grid" class="reveal" data-i18n="gridTitle">Every page, a small world</h2>
+  <p class="lead reveal" data-i18n="gridSub"></p>
+  <div class="gallery-bar reveal">
+    <button class="g-arrow" id="gPrev" aria-label="Previous">‹</button>
+    <div class="strip" id="galleryStrip"></div>
+    <button class="g-arrow" id="gNext" aria-label="Next">›</button>
+  </div>
+
+  <h2 id="faq" class="reveal" data-i18n="faqTitle">Test what you learned</h2>
+  <div class="quiz reveal" id="quizBox"></div>
+
+  <footer class="reveal">
+    <p data-i18n="footer"></p>
+    <p class="culture" data-i18n="cultureNote"></p>
+  </footer>
+</div>
+
+<!-- 3D 模态弹窗 -->
+<div class="modal" id="modal" role="dialog" aria-modal="true">
+  <div class="modal-panel">
+    <div class="modal-head">
+      <b id="modalTitle">Page</b>
+      <button class="modal-close" id="modalClose" aria-label="Close">✕</button>
+    </div>
+    <div class="modal-body">
+      <div class="modal-loading" id="modalLoading">
+        <div class="spinner"></div>
+        <span data-i18n="modalLoading"></span>
+      </div>
+      <iframe id="modalFrame" title="3D scene" allow="camera; fullscreen"></iframe>
+    </div>
+  </div>
+</div>
+
+<audio id="sampleAudio" preload="none"></audio>
+<audio id="ambience" src="assets/audio/ambience.wav" loop preload="metadata"></audio>
+<script src="config.js"></script>
+<script>
+  const params = new URLSearchParams(location.search);
+  const HOME_CODES = ["en", "bm", "dsn"];
+  let lang = params.get("lang") || localStorage.getItem("lang") || "en";
+  if (!HOME_CODES.includes(lang)) lang = "en";
+  const T = CONFIG.ui[lang] || CONFIG.ui.en;
+  const HOME_LANGS = CONFIG.languages.filter(l => HOME_CODES.includes(l.code));
+
+  document.documentElement.lang = lang === "bm" ? "ms" : lang;
+  document.title = CONFIG.bookTitle + " · AR";
+
+  const titleParts = CONFIG.bookTitle.split(" ");
+  document.getElementById("bookTitle").textContent = titleParts.slice(0, -1).join(" ") || CONFIG.bookTitle;
+  document.getElementById("bookAccent").textContent = titleParts[titleParts.length - 1];
+  document.getElementById("brandName").textContent = CONFIG.bookTitle;
+
+  document.querySelectorAll("[data-i18n]").forEach(el => {
+    const v = T[el.dataset.i18n];
+    if (v) el.textContent = v;
+  });
+
+  document.getElementById("statPages").textContent = CONFIG.pages.length;
+  document.getElementById("statLive").textContent = CONFIG.targetMap.length;
+  document.getElementById("statLangs").textContent = CONFIG.languages.length;
+
+  // ---------- 平静背景音乐（首选手势解锁，永不自动加音量） ----------
+  const amb = document.getElementById("ambience");
+  const ambBtn = document.getElementById("ambBtn");
+  let ambOn = localStorage.getItem("ambience") !== "off";
+  const AMB_VOL = 0.24;      // 正常音量（很轻的背景氛围）
+  const AMB_DUCK = 0.05;     // 旁白播放时自动压低
+  amb.volume = 0;
+  amb.loop = true;
+
+  function ambTarget() {
+    if (!ambOn || amb.paused) return 0;
+    return document.getElementById("sampleAudio") && !document.getElementById("sampleAudio").paused ? AMB_DUCK : AMB_VOL;
+  }
+
+  function fadeAmbTo(target, ms = 800) {
+    const from = amb.volume, t0 = performance.now();
+    (function step() {
+      const k = Math.min(1, (performance.now() - t0) / ms);
+      amb.volume = Math.max(0, Math.min(1, from + (target - from) * k));
+      if (k < 1) requestAnimationFrame(step);
+    })();
+  }
+
+  function paintAmb() {
+    ambBtn.classList.toggle("on", ambOn);
+    ambBtn.setAttribute("aria-pressed", ambOn ? "true" : "false");
+    ambBtn.title = ambOn ? "Background music on" : "Background music off";
+    ambBtn.querySelector(".amb-icon").textContent = ambOn ? "🔊" : "🔇";
+  }
+
+  function tryAmb() {
+    if (!ambOn || !amb.paused) return;
+    amb.play().then(() => fadeAmbTo(ambTarget())).catch(() => {});
+  }
+
+  ambBtn.addEventListener("click", e => {
+    e.preventDefault();
+    ambOn = !ambOn;
+    localStorage.setItem("ambience", ambOn ? "on" : "off");
+    paintAmb();
+    if (ambOn) tryAmb(); else fadeAmbTo(0, 400);
+  });
+
+  ["pointerdown", "touchstart", "keydown", "scroll"].forEach(ev => {
+    window.addEventListener(ev, tryAmb, { passive: true, once: false });
+  });
+  setInterval(() => { if (!amb.paused) fadeAmbTo(ambTarget(), 600); }, 900);
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) amb.pause(); else tryAmb();
+  });
+  paintAmb();
+
+  // ---------- 语言 tab + 样片 + 声波 ----------
+  const sampleAudio = document.getElementById("sampleAudio");
+  let sampleBtn = null, sampleWave = null;
+  function syncSample(btn, wave, playing) {
+    btn.querySelector(".ic-play").style.display = playing ? "none" : "";
+    btn.querySelector(".ic-pause").style.display = playing ? "" : "none";
+    wave.classList.toggle("playing", playing);
+  }
+  function resetSample() {
+    sampleAudio.pause(); sampleAudio.currentTime = 0;
+    if (sampleBtn) { syncSample(sampleBtn, sampleWave, false); sampleBtn = null; sampleWave = null; }
+  }
+  const langTabs = document.getElementById("langTabs");
+  const langPanel = document.getElementById("langPanel");
+  let activeLang = CONFIG.languages[0].code;
+
+  function renderLangPanel(code) {
+    const L = CONFIG.languages.find(x => x.code === code);
+    langPanel.dataset.code = L.code;
+    langPanel.innerHTML = `
+      <div class="top">
+        <div class="badge">${L.label}</div>
+        <div><h3>${L.name}</h3><div class="desc">${L.desc}</div></div>
+      </div>
+      <div class="sample-row">
+        <button class="sample-btn" aria-label="${T.hearSample}">
+          <svg class="ic-play" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13a1 1 0 001.5.86l10.4-6.5a1 1 0 000-1.72L9.5 4.64A1 1 0 008 5.5z"/></svg>
+          <svg class="ic-pause" style="display:none" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>
+        </button>
+        <span class="lbl">${T.hearSample}</span>
+        <div class="wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
+      </div>
+      <div class="card-actions">
+        <a class="ar" href="ar.html?lang=${L.code}">AR</a>
+        <a class="v3d" href="viewer.html?page=1&lang=${L.code}">3D</a>
+      </div>`;
+    const btn = langPanel.querySelector(".sample-btn");
+    const wave = langPanel.querySelector(".wave");
+    btn.onclick = () => {
+      if (sampleBtn === btn && !sampleAudio.paused) { resetSample(); return; }
+      resetSample();
+      sampleAudio.src = CONFIG.pages[0].audio[L.code];
+      sampleAudio.play().catch(() => {});
+      sampleBtn = btn; sampleWave = wave; syncSample(btn, wave, true);
+    };
+  }
+  CONFIG.languages.forEach(L => {
+    const b = document.createElement("button");
+    b.role = "tab";
+    b.dataset.code = L.code;
+    b.textContent = L.label;
+    b.onclick = () => { activeLang = L.code; resetSample(); paintTabs(); renderLangPanel(L.code); };
+    langTabs.appendChild(b);
+  });
+  function paintTabs() {
+    Array.from(langTabs.children).forEach((b, i) => {
+      b.classList.toggle("on", CONFIG.languages[i].code === activeLang);
+    });
+  }
+  paintTabs();
+  renderLangPanel(activeLang);
+  sampleAudio.addEventListener("ended", resetSample);
+
+  const langsEl = document.getElementById("langs");
+  if (langsEl) {
+    new IntersectionObserver(es => { if (!es[0].isIntersecting) resetSample(); }, { threshold: 0 }).observe(langsEl);
+  }
+  document.addEventListener("visibilitychange", () => { if (document.hidden) resetSample(); });
+  window.addEventListener("pagehide", () => { sampleAudio.pause(); sampleAudio.currentTime = 0; });
+
+  // 顶栏迷你语言切换
+  const mini = document.getElementById("miniLang");
+  HOME_LANGS.forEach(L => {
+    const b = document.createElement("button");
+    b.className = L.code === lang ? "on" : "";
+    b.textContent = L.label;
+    b.onclick = () => { localStorage.setItem("lang", L.code); location.href = "index.html?lang=" + L.code; };
+    mini.appendChild(b);
+  });
+
+  document.getElementById("startBtn").href = "ar.html?lang=" + lang;
+  document.getElementById("viewBtn").href =
+    "viewer.html?page=" + (CONFIG.targetMap[0] || 1) + "&lang=" + lang;
+
+  // 角色卡（About the Story）
+  const charRow = document.getElementById("charRow");
+  (T.aboutChars || []).forEach(c => {
+    const a = document.createElement("a");
+    a.className = "char";
+    a.href = `viewer.html?page=${c.page}&lang=${lang}`;
+    a.innerHTML = `<span class="photo"><img src="${c.img}" alt="${c.name}" loading="lazy"></span><b>${c.name}</b><p>${c.role}</p>`;
+    charRow.appendChild(a);
+  });
+
+  // 时间线
+  const tl = document.getElementById("timeline");
+  (T.timeline || []).forEach((item, i) => {
+    const d = document.createElement("div");
+    d.className = "tl-item";
+    d.innerHTML = `<div class="tl-dot">${i + 1}</div><div class="tl-body"><b>${item.t}</b><p>${item.d}</p></div>`;
+    tl.appendChild(d);
+  });
+
+  // ---------- Q&A quiz ----------
+  const quizBox = document.getElementById("quizBox");
+  const QUESTIONS = T.quiz || [];
+  let qi = 0, score = 0, answered = false;
+  let deck = [];
+  let disp = [];
+  let actx = null;
+  function shuffle(a) {
+    for (let i = a.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [a[i], a[j]] = [a[j], a[i]];
+    }
+    return a;
+  }
+  function freshDeck() { deck = shuffle(QUESTIONS.map((_, i) => i)); }
+  function quizTone(freq, dur, type, delay, vol) {
+    try {
+      actx = actx || new (window.AudioContext || window.webkitAudioContext)();
+      const o = actx.createOscillator(), g = actx.createGain();
+      o.type = type || "sine"; o.frequency.value = freq;
+      const t0 = actx.currentTime + (delay || 0);
+      g.gain.setValueAtTime(vol || 0.12, t0);
+      g.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
+      o.connect(g); g.connect(actx.destination);
+      o.start(t0); o.stop(t0 + dur);
+    } catch (e) {}
+  }
+  function quizSfx(ok) {
+    if (ok) { quizTone(523, .12, "sine", 0, .12); quizTone(784, .2, "sine", .1, .12); }
+    else { quizTone(150, .22, "square", 0, .07); }
+  }
+  function quizBurst(card, ok) {
+    const wave = document.createElement("span");
+    wave.className = "qp-wave " + (ok ? "qp-ok" : "qp-no");
+    card.appendChild(wave);
+    setTimeout(() => wave.remove(), 700);
+    const n = ok ? 34 : 18;
+    for (let k = 0; k < n; k++) {
+      const s = document.createElement("span");
+      const r = Math.random();
+      const shape = r < .55 ? "qp-dot" : r < .85 ? "qp-square" : "qp-ring";
+      const alt = ok && Math.random() < .3;
+      s.className = "qp " + shape + " " + (ok ? "qp-ok" : "qp-no") + (alt ? " alt" : "");
+      const size = (ok ? 6 : 5) + Math.random() * 7;
+      s.style.width = size + "px"; s.style.height = size + "px";
+      const ang = Math.random() * Math.PI * 2, d = 46 + Math.random() * 88;
+      s.style.setProperty("--dx", Math.cos(ang) * d + "px");
+      s.style.setProperty("--dy", Math.sin(ang) * d + "px");
+      card.appendChild(s);
+      setTimeout(() => s.remove(), 950);
+    }
+  }
+  function renderQuiz() {
+    answered = false;
+    if (qi >= deck.length) { renderQuizEnd(); return; }
+    const item = QUESTIONS[deck[qi]];
+    disp = shuffle([0, 1, 2]).map(o => ({ text: item.opts[o], ok: o === item.a }));
+    quizBox.innerHTML = `
+      <div class="quiz-card" id="quizCard">
+        <div class="quiz-top">
+          <span>${T.quizProgress.replace("{n}", qi + 1)}</span>
+          <span class="quiz-score">★ ${score}</span>
+        </div>
+        <h3 class="quiz-q">${item.q}</h3>
+        <div class="quiz-opts">
+          ${disp.map((d, i) => `<button class="quiz-opt" data-i="${i}">${d.text}</button>`).join("")}
+        </div>
+        <div class="quiz-feedback" id="quizFb"></div>
+        <button class="quiz-next" id="quizNext" disabled>${T.quizNext}</button>
+      </div>`;
+    const card = document.getElementById("quizCard");
+    const fb = document.getElementById("quizFb");
+    const next = document.getElementById("quizNext");
+    const opts = Array.from(card.querySelectorAll(".quiz-opt"));
+    opts.forEach(btn => {
+      btn.onclick = () => {
+        if (answered) return;
+        answered = true;
+        const chosen = Number(btn.dataset.i);
+        const ok = disp[chosen].ok;
+        opts.forEach(b => b.disabled = true);
+        btn.classList.add(ok ? "sel-ok" : "sel-no");
+        fb.classList.add(ok ? "ok" : "no");
+        fb.textContent = ok ? T.quizCorrect : T.quizWrong;
+        if (ok) score++;
+        card.querySelector(".quiz-score").textContent = "★ " + score;
+        quizSfx(ok);
+        quizBurst(card, ok);
+        if (!ok) card.classList.add("shake");
+        next.disabled = false;
+      };
+    });
+    next.onclick = () => { qi++; renderQuiz(); };
+  }
+
+  // ---------- 证书（纯 canvas 绘制，无需素材） ----------
+  function buildCertCanvas(name, cb) {
+    const c = document.createElement("canvas");
+    c.width = 2000; c.height = 1414;
+    const x = c.getContext("2d");
+    const brown = "#3a1f0a";
+    const gold = "#c99a3f";
+
+    // 羊皮纸底
+    const bg = x.createLinearGradient(0, 0, 2000, 1414);
+    bg.addColorStop(0, "#fbf1d8");
+    bg.addColorStop(.5, "#f4e6c6");
+    bg.addColorStop(1, "#efdcb4");
+    x.fillStyle = bg; x.fillRect(0, 0, 2000, 1414);
+
+    // 噪点纸纹
+    for (let i = 0; i < 5200; i++) {
+      x.fillStyle = `rgba(120,86,40,${Math.random() * .06})`;
+      x.fillRect(Math.random() * 2000, Math.random() * 1414, 2, 2);
+    }
+
+    // 双线边框 + 角饰
+    x.strokeStyle = gold; x.lineWidth = 10; x.strokeRect(56, 56, 1888, 1302);
+    x.lineWidth = 3; x.strokeRect(84, 84, 1832, 1246);
+    x.fillStyle = gold;
+    [[56, 56], [1944, 56], [56, 1358], [1944, 1358]].forEach(([cx, cy]) => {
+      x.save(); x.translate(cx, cy); x.rotate(Math.PI / 4); x.fillRect(-16, -16, 32, 32); x.restore();
+    });
+
+    // 顶部小图标：树
+    x.fillStyle = "rgba(58,31,10,.16)";
+    x.beginPath(); x.arc(1000, 168, 70, 0, Math.PI * 2); x.fill();
+    x.fillStyle = "#5d7a34";
+    x.beginPath(); x.arc(1000, 150, 36, 0, Math.PI * 2); x.fill();
+    x.fillStyle = "#8a5a2b";
+    x.fillRect(993, 164, 14, 44);
+
+    x.textAlign = "center"; x.textBaseline = "middle";
+    x.fillStyle = brown;
+    x.font = "bold 30px Georgia";
+    x.fillText("NUNUK RAGANG  ·  AR STORYBOOK", 1000, 288);
+    x.font = "bold 76px Georgia";
+    x.fillText("CERTIFICATE", 1000, 396);
+    x.font = "bold 44px Georgia";
+    x.fillText("OF COMPLETION", 1000, 466);
+
+    x.font = "34px Georgia";
+    x.fillText("THIS CERTIFICATE IS PRESENTED TO", 1000, 576);
+
+    let fs = 96;
+    x.font = "italic bold " + fs + "px Georgia";
+    while (name && x.measureText(name).width > 1300 && fs > 44) {
+      fs -= 4; x.font = "italic bold " + fs + "px Georgia";
+    }
+    x.fillStyle = "#1f4a2a";
+    x.fillText(name || "", 1000, 706);
+
+    // 名字下的金线
+    x.strokeStyle = gold; x.lineWidth = 3;
+    x.beginPath(); x.moveTo(1000 - 380, 758); x.lineTo(1000 + 380, 758); x.stroke();
+
+    x.fillStyle = brown;
+    x.font = "36px Georgia";
+    x.fillText(T.quizCertLine, 1000, 826);
+    x.fillStyle = "#6b4a22";
+    x.font = "bold 38px Georgia";
+    x.fillText("★ " + score + " / 10", 1000, 882);
+    x.fillStyle = brown;
+    x.font = "30px Georgia";
+    x.fillText(new Date().toLocaleDateString("en-GB", { year: "numeric", month: "long", day: "numeric" }), 1000, 942);
+
+    // 署名区：居中手写签名 + 签名线 + 姓名 / 职务
+    const SIGN = (CONFIG.certSign && CONFIG.certSign.name) || "Grup 14";
+    const SIGN_SIG = (CONFIG.certSign && CONFIG.certSign.sig) || SIGN;
+    const SIGN_ROLE = (CONFIG.certSign && CONFIG.certSign.title) || "Group Leader";
+    const SIGN_ORG = (CONFIG.certSign && CONFIG.certSign.role) || "Universiti Malaysia Sabah";
+    const ink = "#15325c";
+
+    // 签名：斜体手写，居中，带独立落笔收笔
+    x.save();
+    x.translate(1000, 1078); x.rotate(-0.04);
+    x.textAlign = "center"; x.textBaseline = "middle";
+    x.fillStyle = ink;
+    let sfs = 88;
+    x.font = "italic " + sfs + "px 'Segoe Script', 'Brush Script MT', 'Lucida Handwriting', cursive";
+    while (x.measureText(SIGN_SIG).width > 420 && sfs > 42) {
+      sfs -= 4; x.font = "italic " + sfs + "px 'Segoe Script', 'Brush Script MT', 'Lucida Handwriting', cursive";
+    }
+    x.fillText(SIGN_SIG, 0, 6);
+    // 落笔与收笔细节
+    const sw = x.measureText(SIGN_SIG).width / 2;
+    x.strokeStyle = ink; x.lineWidth = 2.2; x.lineCap = "round";
+    x.beginPath();
+    x.moveTo(sw - 4, 26);
+    x.quadraticCurveTo(sw + 52, 44, sw + 118, -8);
+    x.stroke();
+    x.restore();
+
+    // 签名线（中间粗、两端细的观感用三段线模拟）
+    x.lineCap = "butt";
+    x.strokeStyle = "rgba(58,31,10,.55)"; x.lineWidth = 2.5;
+    x.beginPath(); x.moveTo(1000 - 250, 1124); x.lineTo(1000 + 250, 1124); x.stroke();
+    x.strokeStyle = brown; x.lineWidth = 1;
+    x.beginPath(); x.moveTo(1000 - 300, 1128); x.lineTo(1000 + 300, 1128); x.stroke();
+
+    x.textAlign = "center";
+    x.fillStyle = brown;
+    let nfs = 30;
+    x.font = "bold " + nfs + "px Georgia";
+    while (x.measureText(SIGN).width > 660 && nfs > 18) {
+      nfs -= 1; x.font = "bold " + nfs + "px Georgia";
+    }
+    x.fillText(SIGN, 1000, 1166);
+    x.fillStyle = "#6b4a22";
+    x.font = "italic 23px Georgia";
+    x.fillText(SIGN_ROLE, 1000, 1198);
+
+    x.fillStyle = "rgba(58,31,10,.7)";
+    x.font = "22px Georgia";
+    x.fillText("Universiti Malaysia Sabah  ·  Fakulti Komputeran & Informatik", 1000, 1246);
+
+    if (cb) cb(c);
+    return c;
+  }
+  function quizCertCanvas(name) {
+    buildCertCanvas(name, c => {
+      c.toBlob(b => {
+        if (!b) return;
+        const u = URL.createObjectURL(b);
+        const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "reader";
+        const a = document.createElement("a");
+        a.href = u; a.download = "nunuk-ragang-certificate-" + slug + ".png";
+        document.body.appendChild(a);
+        a.click();
+        setTimeout(() => { URL.revokeObjectURL(u); a.remove(); }, 30000);
+        if (/iPad|iPhone|iPod/.test(navigator.userAgent)) window.open(u, "_blank");
+      }, "image/png");
+    });
+  }
+  function renderQuizEnd() {
+    quizBox.innerHTML = `
+      <div class="quiz-card quiz-end">
+        <h3>${T.quizScore.replace("{n}", score)}</h3>
+        <div class="cert-preview">
+          <img id="certPreview" alt="certificate">
+          <div class="cert-loading hide" id="certLoading">
+            <div class="spinner"></div>
+            <span>${T.quizPrep}</span>
+          </div>
+        </div>
+        <input class="cert-input" id="certInput" maxlength="24" placeholder="${T.quizNamePh}">
+        <button class="quiz-download" id="quizDownload" disabled>${T.quizDownload}</button>
+        <button class="quiz-restart" id="quizRestart">${T.quizRestart}</button>
+      </div>`;
+    const nameInput = document.getElementById("certInput");
+    const dlBtn = document.getElementById("quizDownload");
+    const preview = document.getElementById("certPreview");
+    const loading = document.getElementById("certLoading");
+    let prepTimer = null;
+    function drawPreview(name) {
+      loading.classList.remove("hide");
+      buildCertCanvas(name, c => {
+        preview.src = c.toDataURL("image/jpeg", 0.92);
+        loading.classList.add("hide");
+      });
+    }
+    drawPreview("");
+    nameInput.oninput = () => {
+      const v = nameInput.value.trim();
+      dlBtn.disabled = !v;
+      loading.classList.remove("hide");
+      clearTimeout(prepTimer);
+      prepTimer = setTimeout(() => drawPreview(v), 350);
+    };
+    dlBtn.onclick = () => { if (!dlBtn.disabled) quizCertCanvas(nameInput.value.trim()); };
+    document.getElementById("quizRestart").onclick = () => { qi = 0; score = 0; freshDeck(); renderQuiz(); };
+  }
+  if (QUESTIONS.length) { freshDeck(); renderQuiz(); }
+
+  // ---------- 画廊轮播 ----------
+  const strip = document.getElementById("galleryStrip");
+  const live = CONFIG.targetMap;
+  CONFIG.pages.forEach((p, i) => {
+    const num = i + 1;
+    const a = document.createElement("div");
+    a.className = "cell";
+    a.dataset.page = num;
+    const label = T.pageWord + " " + num;
+    a.innerHTML = `<img src="${p.thumb}" alt="${label}" loading="lazy"/>
+        <div class="hint">${T.galleryHint}</div>
+        <span>${live.includes(num) ? "📷 " : ""}${label}</span>`;
+    a.onclick = () => openModal(num, label);
+    strip.appendChild(a);
+  });
+  document.getElementById("gPrev").onclick = () => strip.scrollBy({ left: -200, behavior: "smooth" });
+  document.getElementById("gNext").onclick = () => strip.scrollBy({ left: 200, behavior: "smooth" });
+
+  // ---------- 3D 模态 ----------
+  const modal = document.getElementById("modal");
+  const modalFrame = document.getElementById("modalFrame");
+  const modalLoading = document.getElementById("modalLoading");
+  const modalTitle = document.getElementById("modalTitle");
+  function openModal(num, label) {
+    modalTitle.textContent = label;
+    modalLoading.style.display = "flex";
+    modalFrame.src = "viewer.html?page=" + num + "&lang=" + lang;
+    modal.classList.add("open");
+    document.body.style.overflow = "hidden";
+  }
+  function closeModal() {
+    modal.classList.remove("open");
+    document.body.style.overflow = "";
+    modalFrame.src = "about:blank";
+  }
+  modalFrame.addEventListener("load", () => {
+    if (modalFrame.src.indexOf("about:blank") > -1) return;
+    modalLoading.style.display = "none";
+  });
+  window.addEventListener("message", e => {
+    if (e.source !== modalFrame.contentWindow) return;
+    const d = e.data;
+    if (d && d.type === "nr-page" && d.label) modalTitle.textContent = d.label;
+  });
+  document.getElementById("modalClose").onclick = closeModal;
+  modal.addEventListener("click", e => { if (e.target === modal) closeModal(); });
+  document.addEventListener("keydown", e => { if (e.key === "Escape" && modal.classList.contains("open")) closeModal(); });
+
+  // ---------- 创意交互 ----------
+  const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const coarse = matchMedia("(pointer:coarse)").matches;
+
+  const sp = document.getElementById("sparkles");
+  const dustCount = reduceMotion ? 0 : (coarse ? 0 : 22);
+  for (let i = 0; i < dustCount; i++) {
+    const s = document.createElement("i");
+    s.className = "spark";
+    s.style.left = Math.random() * 100 + "%";
+    s.style.width = s.style.height = (2 + Math.random() * 3) + "px";
+    s.style.animationDuration = (9 + Math.random() * 10) + "s";
+    s.style.animationDelay = (-Math.random() * 12) + "s";
+    sp.appendChild(s);
+  }
+  const fireCount = reduceMotion ? 0 : (coarse ? 0 : 6);
+  for (let i = 0; i < fireCount; i++) {
+    const f = document.createElement("i");
+    f.className = "firefly";
+    f.style.left = Math.random() * 100 + "%";
+    f.style.top = (20 + Math.random() * 60) + "%";
+    f.style.width = f.style.height = (3 + Math.random() * 3) + "px";
+    f.style.animationDelay = (-Math.random() * 5) + "s";
+    sp.appendChild(f);
+  }
+  const leavesEl = document.getElementById("leaves");
+  const leafCount = reduceMotion ? 0 : (coarse ? 0 : 8);
+  for (let i = 0; i < leafCount; i++) {
+    const l = document.createElement("i");
+    l.className = "leaf";
+    l.style.left = Math.random() * 100 + "%";
+    l.style.animationDuration = (16 + Math.random() * 10) + "s";
+    l.style.animationDelay = (-Math.random() * 18) + "s";
+    if (i % 3 === 0) l.style.background = "linear-gradient(135deg,#c9a45a,#8a6a33)";
+    leavesEl.appendChild(l);
+  }
+  const dropsEl = document.getElementById("drops");
+  const dropCount = reduceMotion ? 0 : (coarse ? 0 : 7);
+  for (let i = 0; i < dropCount; i++) {
+    const d = document.createElement("i");
+    d.className = "raindrop";
+    d.style.left = (6 + Math.random() * 88) + "%";
+    d.style.animationDuration = (10 + Math.random() * 6) + "s";
+    d.style.animationDelay = (-Math.random() * 10) + "s";
+    dropsEl.appendChild(d);
+  }
+  const bokehEl = document.getElementById("bokeh");
+  const bokehCount = reduceMotion ? 0 : (coarse ? 0 : 4);
+  if (!reduceMotion) {
+    for (let i = 0; i < bokehCount; i++) {
+      const b = document.createElement("i");
+      b.className = "bokeh";
+      const size = 90 + Math.random() * 120;
+      b.style.width = b.style.height = size + "px";
+      b.style.left = Math.random() * 90 + "%";
+      b.style.top = Math.random() * 80 + "%";
+      b.style.background = i % 2 ? "rgba(233,181,72,.5)" : "rgba(74,144,120,.6)";
+      b.style.animationDelay = (-Math.random() * 10) + "s";
+      bokehEl.appendChild(b);
+    }
+  }
+
+  document.querySelectorAll(".btn").forEach(btn => {
+    btn.addEventListener("pointerdown", e => {
+      if (reduceMotion) return;
+      const r = btn.getBoundingClientRect();
+      const rip = document.createElement("span");
+      rip.className = "ripple";
+      const size = Math.max(r.width, r.height);
+      rip.style.width = rip.style.height = size + "px";
+      rip.style.left = (e.clientX - r.left - size / 2) + "px";
+      rip.style.top = (e.clientY - r.top - size / 2) + "px";
+      btn.appendChild(rip);
+      setTimeout(() => rip.remove(), 600);
+    });
+  });
+
+  const layers = [["mFar", .05], ["mMid", .12], ["mNear", .2]]
+    .map(([id, r]) => ({ el: document.getElementById(id), r }));
+  let scrollRaf = null;
+  const revealEls = Array.from(document.querySelectorAll(".reveal"));
+  function revealCheck() {
+    revealEls.forEach(el => {
+      if (el.classList.contains("on")) return;
+      const r = el.getBoundingClientRect();
+      if (r.top < innerHeight * 0.95 && r.bottom > 0) el.classList.add("on");
+    });
+  }
+  function onScrollFrame() {
+    scrollRaf = null;
+    if (!reduceMotion) layers.forEach(l => { l.el.style.transform = "translateY(" + (scrollY * l.r) + "px)"; });
+    applyTint();
+    revealCheck();
+  }
+  function scheduleScroll() {
+    if (scrollRaf || reduceMotion) return;
+    scrollRaf = requestAnimationFrame(onScrollFrame);
+  }
+
+  const tintRoot = document.documentElement;
+  const C_G = { a:[14,35,24], b:[21,48,31], glow:[46,110,74], ga:.35 };
+  const C_Y = { a:[112,78,26], b:[150,102,38], glow:[233,181,72], ga:.32 };
+  const tintMix = (x, z, t) => x.map((v, i) => Math.round(v + (z[i] - v) * t));
+  const tintRgba = (c, a) => `rgba(${c[0]},${c[1]},${c[2]},${a})`;
+  let tint = 0, tintRaf = null;
+  function applyTint() {
+    const max = document.documentElement.scrollHeight - innerHeight;
+    const p = max > 0 ? scrollY / max : 0;
+    const target = p < .5 ? p * 2 : (1 - p) * 2;
+    tint += (target - tint) * .18;
+    const A = tintMix(C_G.a, C_Y.a, tint);
+    const B = tintMix(C_G.b, C_Y.b, tint);
+    const G = tintMix(C_G.glow, C_Y.glow, tint);
+    const ga = C_G.ga + (C_Y.ga - C_G.ga) * tint;
+    tintRoot.style.setProperty("--tintA", tintRgba(A, .55));
+    tintRoot.style.setProperty("--tintB", tintRgba(B, .88));
+    tintRoot.style.setProperty("--tintC", tintRgba(B, .92));
+    tintRoot.style.setProperty("--glowBot", tintRgba(G, ga));
+    if (!reduceMotion && Math.abs(target - tint) > .005) {
+      tintRaf = requestAnimationFrame(applyTint);
+    } else { tintRaf = null; }
+  }
+  applyTint();
+  if (!reduceMotion) {
+    addEventListener("scroll", scheduleScroll, { passive: true });
+  }
+
+  const aboutEl = document.getElementById("about");
+  if (aboutEl) {
+    new IntersectionObserver(es => {
+      dropsEl.classList.toggle("show", es[0].isIntersecting);
+    }, { threshold: .12 }).observe(aboutEl);
+  }
+
+  // ---- 书本翻页（封面 + 故事 12 页） ----
+  const bookPages = ["assets/pages/cover.jpg", ...CONFIG.pages.map(p => p.thumb)];
+  bookPages.forEach(src => { const im = new Image(); im.src = src; });
+  let pg = 0, animating = false;
+  const cover = document.getElementById("coverCard");
+  const bookFront = document.getElementById("bookFront");
+  const titleOverlay = document.getElementById("titleOverlay");
+  const isTouch = matchMedia("(pointer:coarse)").matches || "ontouchstart" in window;
+  function faceFront(){ if (isTouch) cover.classList.add("front-facing"); }
+  function faceBack(){ cover.classList.remove("front-facing"); cover.style.transform = ""; }
+  const pageBack = document.getElementById("pageBack");
+  const pageLeaf = document.getElementById("pageLeaf");
+  const backImg = document.getElementById("backImg");
+  const leafImg = document.getElementById("leafImg");
+  const pgPrev = document.getElementById("pgPrev");
+  const pgNext = document.getElementById("pgNext");
+
+  function paint() {
+    backImg.src = bookPages[pg];
+    leafImg.src = bookPages[pg];
+    pgPrev.disabled = pg === 0;
+    pgNext.disabled = pg === bookPages.length - 1;
+    titleOverlay.classList.toggle("hide", pg !== 0);
+  }
+
+  function turn(dir) {
+    const target = pg + dir;
+    if (animating || target < 0 || target > bookPages.length - 1) return;
+    animating = true;
+    titleOverlay.classList.add("hide");
+    bookFront.classList.add("turning");
+    backImg.src = bookPages[target];
+    leafImg.src = bookPages[pg];
+    pageLeaf.classList.remove("turn-next", "turn-prev");
+    pageLeaf.style.visibility = "visible";
+    void pageLeaf.offsetWidth;
+    pageLeaf.classList.add(dir === 1 ? "turn-next" : "turn-prev");
+    setTimeout(() => {
+      pg = target;
+      pageLeaf.classList.remove("turn-next", "turn-prev");
+      pageLeaf.style.visibility = "hidden";
+      bookFront.classList.remove("turning");
+      paint();
+      animating = false;
+    }, 560);
+  }
+  const goNext = () => turn(1);
+  const goPrev = () => turn(-1);
+  pgNext.addEventListener("click", e => { e.stopPropagation(); goNext(); });
+  pgPrev.addEventListener("click", e => { e.stopPropagation(); goPrev(); });
+  bookFront.addEventListener("click", e => {
+    if (e.target.closest(".pg-btn")) return;
+    const r = e.currentTarget.getBoundingClientRect();
+    if (e.clientX - r.left > r.width / 2) goNext(); else goPrev();
+  });
+  document.addEventListener("keydown", e => {
+    if (modal.classList.contains("open")) return;
+    if (e.key === "ArrowRight") goNext();
+    if (e.key === "ArrowLeft") goPrev();
+  });
+  paint();
+
+  let idleTimer = null;
+  function goCover() {
+    if (animating) { resetIdle(); return; }
+    if (pg !== 0) { pg = 0; paint(); }
+    faceBack();
+  }
+  function resetIdle() {
+    clearTimeout(idleTimer);
+    idleTimer = setTimeout(goCover, 3000);
+  }
+  ["click", "touchstart", "pointerdown", "mousemove", "keydown"].forEach(ev =>
+    cover.addEventListener(ev, resetIdle, { passive: true }));
+  ["pointerdown", "touchstart", "click"].forEach(ev =>
+    cover.addEventListener(ev, faceFront, { passive: true }));
+  resetIdle();
+
+  if (matchMedia("(pointer:fine)").matches) {
+    let tiltRaf = null, tiltX = 0, tiltY = 0, tiltRect = null;
+    function applyTilt() {
+      tiltRaf = null;
+      if (animating || !tiltRect) return;
+      const x = tiltX / tiltRect.width - 0.5;
+      const y = tiltY / tiltRect.height - 0.5;
+      cover.style.transform =
+        `perspective(900px) rotateY(${x * 10}deg) rotateX(${-y * 10}deg) translateY(-4px)`;
+    }
+    cover.addEventListener("mousemove", e => {
+      if (animating) return;
+      tiltRect = cover.getBoundingClientRect();
+      tiltX = e.clientX - tiltRect.left;
+      tiltY = e.clientY - tiltRect.top;
+      if (!tiltRaf) tiltRaf = requestAnimationFrame(applyTilt);
+    });
+    cover.addEventListener("mouseleave", () => {
+      if (tiltRaf) { cancelAnimationFrame(tiltRaf); tiltRaf = null; }
+      faceBack();
+    });
+  }
+
+  const io = new IntersectionObserver(entries => entries.forEach(en => {
+    if (en.isIntersecting) { en.target.classList.add("on"); io.unobserve(en.target); }
+  }), { threshold: 0, rootMargin: "0px 0px -5% 0px" });
+  document.querySelectorAll(".reveal").forEach(el => {
+    io.observe(el);
+    const r = el.getBoundingClientRect();
+    if (r.top < innerHeight && r.bottom > 0) el.classList.add("on");
+  });
+
+  const navLinks = Array.from(document.querySelectorAll(".nav-links a"));
+  const sectionFor = {};
+  navLinks.forEach(a => { sectionFor[a.getAttribute("href").slice(1)] = a; });
+  const navIo = new IntersectionObserver(entries => entries.forEach(en => {
+    if (en.isIntersecting) {
+      navLinks.forEach(a => a.classList.remove("active"));
+      const link = sectionFor[en.target.id];
+      if (link) link.classList.add("active");
+    }
+  }), { threshold: 0.3 });
+  ["about", "steps", "langs", "grid", "faq"].forEach(id => {
+    const s = document.getElementById(id);
+    if (s) navIo.observe(s);
+  });
+</script>
+</body>
+</html>

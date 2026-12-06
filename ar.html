@@ -1,0 +1,1237 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+<meta name="theme-color" content="#0e2318" />
+<title>Nunuk Ragang · AR</title>
+<style>
+  :root{
+    --bg:#0d0b09; --card:#1b3826; --line:rgba(233,181,72,.22); --gold:#e9b548; --gold2:#f6cf76;
+    --cream:#f4ecdc; --muted:#a9c0a4; --orange:#ee9a35; --orange2:#e5842a;
+    --glass:rgba(14,35,24,.72); --glass-line:rgba(233,181,72,.28);
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%;width:100%;overflow:hidden;font-family:system-ui,sans-serif;color:var(--cream);
+            position:fixed;inset:0;overscroll-behavior:none;font-size:18px}
+
+  [hidden]{display:none!important}
+  /* MindAR computes the exact camera size itself (cover + centred, projection matched).
+     Any !important width/height here breaks that maths and pushes the feed off-centre. */
+  #ar-container{position:fixed;inset:0;width:100vw;height:100vh;height:100dvh;z-index:1;
+            background:#000;touch-action:none;overflow:hidden}
+  #ar-container video{position:absolute;display:block;background:#000}
+  #ar-container canvas{position:absolute;display:block;z-index:2}
+
+  .icon-btn{display:inline-grid;place-items:center;width:48px;height:48px;border-radius:50%;
+        border:1px solid var(--glass-line);background:var(--glass);backdrop-filter:blur(14px);
+        color:var(--cream);text-decoration:none;cursor:pointer;font-family:inherit}
+  .icon-btn svg{width:22px;height:22px}
+
+  .sheet{position:fixed;inset:0;z-index:40;overflow-y:auto;display:flex;flex-direction:column;
+        align-items:center;justify-content:center;padding:26px 22px;text-align:center;
+        background:radial-gradient(120% 70% at 50% 0%,#2a2418,#17130e 55%,#0b0907)}
+  .back-link{position:absolute;top:16px;left:16px}
+  .cover{width:min(42vw,170px);aspect-ratio:3/4;border-radius:14px;object-fit:cover;
+        box-shadow:0 24px 50px rgba(0,0,0,.45);transform:rotate(-3deg);margin-bottom:20px}
+  .sheet h1{font-family:Georgia,serif;font-weight:800;font-size:clamp(28px,7vw,40px);line-height:1.05;margin-bottom:8px}
+  .sub{color:var(--muted);margin-bottom:20px;max-width:340px;font-size:1.02rem;line-height:1.6}
+
+  .chips{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin-bottom:20px}
+  .chips .legend{width:100%;font-size:.95rem;color:var(--muted);margin-bottom:6px}
+  .chip{min-height:44px;padding:0 18px;border-radius:999px;border:1px solid var(--glass-line);
+        background:transparent;color:var(--cream);font-weight:700;font-family:inherit;cursor:pointer}
+  .chip.active{background:var(--cream);color:#2a1a05;border-color:var(--cream)}
+
+  .stack{display:flex;flex-direction:column;gap:12px;width:min(100%,340px)}
+  .btn{display:inline-flex;align-items:center;justify-content:center;gap:10px;min-height:54px;
+        padding:0 26px;border-radius:999px;border:0;font-weight:700;font-size:17px;font-family:inherit;
+        cursor:pointer;text-decoration:none}
+  .btn svg{width:22px;height:22px;flex:none}
+  .btn-primary{background:linear-gradient(135deg,var(--gold),var(--orange2));color:#2a1a05;
+        box-shadow:0 12px 28px rgba(229,132,42,.32)}
+  .btn-secondary{background:transparent;border:1px solid var(--glass-line);color:var(--cream)}
+
+  .tips{list-style:none;padding:0;margin:20px 0 0;display:grid;gap:10px;text-align:left;
+        font-size:.98rem;line-height:1.55;color:#d6e8e6;width:min(100%,340px)}
+  .tips li{display:flex;gap:10px;align-items:flex-start}
+  .tips li::before{content:'';flex:none;width:8px;height:8px;margin-top:7px;border-radius:50%;background:var(--gold)}
+
+  .boot-progress{width:min(70vw,260px);margin-top:18px}
+  .boot-progress .bar{width:100%;height:8px;border-radius:999px;background:rgba(255,255,255,.12);overflow:hidden}
+  .boot-progress .bar span{display:block;height:100%;width:0;background:var(--gold);border-radius:999px;transition:width .3s}
+  .boot-progress small{display:block;margin-top:10px;color:var(--muted);font-variant-numeric:tabular-nums}
+  .err-icon{width:64px;height:64px;border-radius:50%;display:grid;place-items:center;margin-bottom:16px;
+        background:rgba(229,132,42,.15);border:1px solid var(--glass-line)}
+  .err-icon svg{width:30px;height:30px;color:var(--gold2)}
+  .msg{color:var(--muted);max-width:340px;line-height:1.7;margin:10px 0 20px}
+
+  .topbar,.controls,.story-caption{
+    --hud-bg:rgba(20,17,13,.84);--hud-border:rgba(255,242,212,.26);--hud-gold:#f9c644;
+  }
+  .topbar{position:fixed;inset:0 0 auto;z-index:20;display:flex;align-items:flex-start;
+    justify-content:space-between;gap:8px;pointer-events:none;
+    padding:calc(12px + env(safe-area-inset-top)) calc(14px + env(safe-area-inset-right)) 8px calc(14px + env(safe-area-inset-left))}
+  .brand-group{display:flex;align-items:flex-start;gap:8px;min-width:0}
+  .topbar .icon-btn,.controls .icon-btn{width:44px;height:44px;flex:none;pointer-events:auto;
+    background:var(--hud-bg);border:1px solid var(--hud-border);color:#fff6df;
+    box-shadow:0 3px 10px #0004;backdrop-filter:blur(6px)}
+  .topbar .icon-btn svg,.controls .icon-btn svg{width:19px;height:19px}
+  .brand-copy{padding:7px 11px;min-width:0;background:var(--hud-bg);border:1px solid var(--hud-border);
+    border-radius:14px;box-shadow:0 3px 10px #0004;backdrop-filter:blur(6px)}
+  .brand-name{display:flex;align-items:center;gap:6px;color:#fff6df;white-space:nowrap;
+    font-size:clamp(11px,2.8vw,14px);font-weight:750;line-height:1.2}
+  .brand-name svg{width:15px;height:15px;flex:none;color:var(--hud-gold)}
+  .page-badge{margin-top:3px;font-size:clamp(10px,2.55vw,12px);font-weight:590;line-height:1.25;
+    color:#f6e6c7;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:36vw}
+  .page-badge.off{display:none}
+  .lang-switch{flex:none;display:flex;align-items:center;gap:1px;padding:3px;pointer-events:auto;
+    background:var(--hud-bg);border:1px solid var(--hud-border);border-radius:999px;
+    box-shadow:0 3px 10px #0004;backdrop-filter:blur(6px)}
+  .lang-switch button{font:750 12px/1 system-ui,sans-serif;color:#fff6df;cursor:pointer;
+    padding:0 7px;min-width:36px;min-height:36px;border-radius:999px;border:0;background:transparent}
+  .lang-switch button[aria-pressed="true"]{background:var(--hud-gold);color:#231a07}
+  .lang-switch button:focus-visible,.topbar .icon-btn:focus-visible,.controls .icon-btn:focus-visible{
+    outline:2px solid #fff1b9;outline-offset:2px}
+  .story-caption{position:fixed;z-index:20;left:50%;bottom:calc(14px + env(safe-area-inset-bottom));
+    transform:translateX(-50%);width:max-content;max-width:min(610px,calc(100vw - 28px - env(safe-area-inset-left) - env(safe-area-inset-right)));
+    display:flex;gap:10px;align-items:center;pointer-events:none;padding:10px 16px;
+    color:#fff6e4;background:var(--hud-bg);border:1px solid var(--hud-border);border-radius:18px;
+    box-shadow:0 5px 20px #0006;backdrop-filter:blur(6px)}
+  .story-caption svg{width:19px;height:19px;flex:none;color:var(--hud-gold)}
+  .story-caption p{font-size:clamp(12px,2.35vw,16px);line-height:1.4;font-weight:560}
+  @media(max-width:400px){.page-badge{white-space:normal;overflow-wrap:anywhere}}
+  @media(max-width:360px){
+    .topbar{gap:5px;padding-inline:calc(8px + env(safe-area-inset-left)) calc(8px + env(safe-area-inset-right))}
+    .brand-group{gap:5px}.brand-copy{padding-inline:7px}.lang-switch button{padding-inline:4px;min-width:32px}
+  }
+  @media(orientation:landscape){
+    .story-caption{max-width:min(610px,calc(100vw - 152px - env(safe-area-inset-left) - env(safe-area-inset-right)))}
+    .page-badge{max-width:42vw}
+  }
+
+  .hint{position:fixed;left:50%;bottom:118px;transform:translateX(-50%);z-index:15;
+        max-width:calc(100vw - 32px);width:max-content;padding:12px 18px;border-radius:14px;
+        text-align:center;font-weight:600;font-size:16px;line-height:1.5;transition:opacity .3s;
+        background:var(--glass);border:1px solid var(--glass-line);backdrop-filter:blur(14px)}
+
+  .loading-pill{position:fixed;left:50%;bottom:180px;transform:translateX(-50%);z-index:16;
+        display:flex;align-items:center;gap:10px;padding:12px 18px;border-radius:14px;
+        background:var(--glass);border:1px solid var(--glass-line);backdrop-filter:blur(14px);
+        font-weight:600;font-size:16px;line-height:1.5}
+  .spinner{width:18px;height:18px;border:2px solid rgba(255,255,255,.3);border-top-color:var(--gold);
+        border-radius:50%;animation:spin .8s linear infinite}
+  @keyframes spin{to{transform:rotate(360deg)}}
+
+  .viewfinder{position:fixed;inset:0;z-index:5;pointer-events:none;display:grid;place-items:center;
+        transition:opacity .22s ease}
+  .viewfinder.dim{opacity:0}
+  .frame{position:relative;width:min(72vw,52vh);aspect-ratio:3/4}
+  .frame i{position:absolute;width:38px;height:38px;border:4px solid #fff;filter:drop-shadow(0 2px 6px rgba(0,0,0,.4))}
+  .frame i:nth-child(1){top:0;left:0;border-right:0;border-bottom:0;border-top-left-radius:12px}
+  .frame i:nth-child(2){top:0;right:0;border-left:0;border-bottom:0;border-top-right-radius:12px}
+  .frame i:nth-child(3){bottom:0;left:0;border-right:0;border-top:0;border-bottom-left-radius:12px}
+  .frame i:nth-child(4){bottom:0;right:0;border-left:0;border-top:0;border-bottom-right-radius:12px}
+  .scanline{position:absolute;left:6px;right:6px;height:2px;background:var(--gold);animation:scan 2.4s ease-in-out infinite}
+  @keyframes scan{0%,100%{top:6%}50%{top:94%}}
+
+  .controls{position:fixed;right:calc(14px + env(safe-area-inset-right));top:50%;transform:translateY(-50%);
+    z-index:20;display:grid;gap:7px;pointer-events:none;transition:opacity .18s}
+  .controls.off{visibility:hidden}
+  .controls.off .icon-btn{pointer-events:none}
+  .controls .icon-btn[aria-pressed="true"]{color:var(--hud-gold)}
+  .off{opacity:0;pointer-events:none}
+  @media(orientation:landscape) and (max-height:335px){.controls{gap:4px;top:54%}.story-caption{bottom:calc(8px + env(safe-area-inset-bottom));padding-block:7px}}
+
+  #dbg{position:fixed;left:8px;top:130px;z-index:7;font:13px/1.5 ui-monospace,monospace;
+       background:rgba(0,0,0,.72);padding:6px 8px;border-radius:8px;display:none;white-space:pre}
+</style>
+</head>
+<body>
+<div id="fatal" hidden style="position:fixed;left:8px;right:8px;top:8px;z-index:999;background:#7a1d1d;
+     color:#fff;font:500 13px/1.45 system-ui,sans-serif;padding:10px 12px;border-radius:10px;
+     box-shadow:0 8px 24px rgba(0,0,0,.5)">
+  <b>⚠️ Page error</b><br><span id="fatalMsg"></span>
+  <button onclick="location.reload()" style="margin-top:8px;display:block;width:100%;padding:8px;
+     border:0;border-radius:8px;background:#fff;color:#7a1d1d;font:600 13px system-ui">Reload page</button>
+</div>
+<script>
+(function(){
+  function show(msg){
+    var el=document.getElementById('fatal');
+    if(!el || !el.hidden) return;
+    el.hidden=false;
+    var m=document.getElementById('fatalMsg');
+    if(m) m.textContent=String(msg).slice(0,240);
+  }
+  window.addEventListener('error', function(e){
+    if(e && e.target && e.target.tagName==='VIDEO') return;
+    var where = e && e.filename ? ' @' + e.filename.split('/').pop() + ':' + (e.lineno||0) : '';
+    show((e && e.message ? e.message : 'Script error') + where);
+  }, true);
+  window.addEventListener('unhandledrejection', function(e){
+    var r=e && e.reason; show('Async error: ' + ((r && (r.message||r)) || 'unknown'));
+  });
+  setTimeout(function(){
+    if(!window.__nrReady) show('Page script did not start (module blocked or network failure). Pull to refresh.');
+  }, 6000);
+})();
+</script>
+
+<div id="ar-container"></div>
+
+<div class="viewfinder" id="viewfinder" hidden>
+  <div class="frame"><i></i><i></i><i></i><i></i><div class="scanline"></div></div>
+</div>
+<div class="hint off" id="hint" role="status" aria-live="polite"></div>
+<div class="loading-pill" id="modelLoading" hidden><div class="spinner"></div><span id="modelLabel"></span></div>
+
+<header class="topbar" id="topbar" hidden>
+  <div class="brand-group">
+    <a class="icon-btn" id="homeBtn" href="index.html" aria-label="Back">
+      <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
+    </a>
+    <div class="brand-copy">
+      <div class="brand-name"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M12 6C9 3.5 6 3.4 3 4.5v14c3-1.1 6-1 9 1.5 3-2.5 6-2.6 9-1.5v-14c-3-1.1-6-1-9 1.5zm0 0v14"/></svg><span>Nunuk Ragang AR</span></div>
+      <div class="page-badge off" id="pageBadge" role="status"></div>
+    </div>
+  </div>
+  <div class="lang-switch" id="arLang" role="group" aria-label="Language"></div>
+</header>
+
+<div class="controls off" id="controls" role="group" aria-label="AR controls">
+  <button class="icon-btn" id="muteBtn" aria-pressed="false" aria-label="Mute">
+    <svg aria-hidden="true" id="muteOn" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5L6 9H2v6h4l5 4V5z"/><path d="M15.5 8.5a5 5 0 010 7"/><path d="M19 5a10 10 0 010 14"/></svg>
+    <svg aria-hidden="true" id="muteOff" style="display:none" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5L6 9H2v6h4l5 4V5z"/><path d="M22 9l-6 6M16 9l6 6"/></svg>
+  </button>
+  <button class="icon-btn" id="playBtn" aria-label="Play">
+    <svg aria-hidden="true" class="i-pause" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>
+    <svg aria-hidden="true" class="i-play" style="display:none" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13a1 1 0 001.5.86l10.4-6.5a1 1 0 000-1.72L9.5 4.64A1 1 0 008 5.5z"/></svg>
+  </button>
+  <button class="icon-btn" id="replayBtn" aria-label="Replay">
+    <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 109-9 9.7 9.7 0 00-6.7 2.8L3 8"/><path d="M3 3v5h5"/></svg>
+  </button>
+  <button class="icon-btn" id="resetBtn" aria-label="Reset view">
+    <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v3M12 18v3M3 12h3M18 12h3"/><circle cx="12" cy="12" r="5"/></svg>
+  </button>
+</div>
+
+<aside class="story-caption" id="storyCaption" hidden>
+  <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5L6 9H2v6h4l5 4V5z"/><path d="M15.5 8.5a5 5 0 010 7M19 5a10 10 0 010 14"/></svg>
+  <p id="storyText"></p>
+</aside>
+
+<section class="sheet" id="startSheet">
+  <a class="icon-btn back-link" href="index.html" aria-label="back">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
+  </a>
+  <img class="cover" src="assets/pages/cover.jpg" alt="Nunuk Ragang cover" onerror="this.style.display='none'"/>
+  <h1 id="startTitle">Nunuk Ragang</h1>
+  <p class="sub" id="startSub">Scan the pages of this book to bring each scene to life.</p>
+  <div class="chips" id="langChips"></div>
+  <div class="stack">
+    <button class="btn btn-primary" id="startBtn">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7V5a2 2 0 012-2h2M17 3h2a2 2 0 012 2v2M21 17v2a2 2 0 01-2 2h-2M7 21H5a2 2 0 01-2-2v-2"/><circle cx="12" cy="12" r="3.5"/></svg>
+      <span id="startLabel">Start AR</span>
+    </button>
+    <a class="btn btn-secondary" id="view3dLink" href="viewer.html">Preview the 3D model</a>
+  </div>
+  <ul class="tips" id="tips">
+    <li>Point your camera at a page of the book.</li>
+    <li>Keep the whole page inside the frame.</li>
+  </ul>
+</section>
+
+<section class="sheet" id="bootSheet" hidden>
+  <img class="cover" src="assets/pages/cover.jpg" alt="" onerror="this.style.display='none'"/>
+  <h1 id="bootLabel" style="font-size:24px"></h1>
+  <div class="boot-progress"><div class="bar"><span id="bootBar"></span></div><small id="bootPct"></small></div>
+</section>
+
+<section class="sheet" id="errorSheet" hidden>
+  <div class="err-icon">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M23 19a2 2 0 01-2 2H3a2 2 0 01-2-2V8a2 2 0 012-2h4l2-3h6l2 3h4a2 2 0 012 2z"/><path d="M1 1l22 22"/></svg>
+  </div>
+  <h1 id="errTitle" style="font-size:26px"></h1>
+  <p class="msg" id="errMsg"></p>
+  <div class="stack">
+    <button class="btn btn-primary" id="retryBtn">Try again</button>
+    <a class="btn btn-secondary" id="errView3d" href="viewer.html">Preview the 3D model</a>
+  </div>
+</section>
+
+<div id="dbg"></div>
+<audio id="narration" preload="auto"></audio>
+
+<script src="config.js"></script>
+<script src="life.js?v=life1"></script>
+
+<script type="importmap">
+{
+  "imports": {
+    "three": "./libs/three.js-r132/build/three.module.js",
+    "three/addons/": "./libs/three.js-r132/examples/jsm/"
+  }
+}
+</script>
+<script src="./libs/mindar/mindar-image-three.prod.js"></script>
+
+<script type="module">
+import { setupStoryLighting, prepareStoryModel } from "./lighting.js";
+import { getStoryBounds } from "./model-bounds.js";
+import { startStorySequence } from "./story-sequence.js";
+const $ = (id) => document.getElementById(id);
+const params = new URLSearchParams(location.search);
+let lang = params.get("lang") || localStorage.getItem("lang") || "en";
+if (!CONFIG.languages.some(l => l.code === lang)) lang = CONFIG.languages[0].code;
+let T = CONFIG.ui[lang] || CONFIG.ui.en;
+
+const audio = $("narration");
+let sceneEl = null, renderer = null, scene = null, camera = null;
+let mindar = null, lighting = null;
+let activePage = null, captionPage = null, muted = false;
+let failPage = 0;
+let wantPlay = false;
+
+// three + mindar 从全局 UMD 构建里拿
+const THREE = window.MINDAR.IMAGE.THREE;
+const MindARThree = window.MINDAR.IMAGE.MindARThree;
+
+const { GLTFLoader } = await import("three/addons/loaders/GLTFLoader.js");
+const { DRACOLoader } = await import("three/addons/loaders/DRACOLoader.js");
+
+// ---------- 文案 / 语言 ----------
+function applyStrings() {
+  T = CONFIG.ui[lang] || CONFIG.ui.en;
+  document.documentElement.lang = lang === "bm" ? "ms" : lang;
+  document.title = CONFIG.bookTitle + " · AR";
+  $("startTitle").textContent = CONFIG.bookTitle;
+  $("startSub").textContent = T.sub;
+  $("startLabel").textContent = T.start;
+  $("view3dLink").textContent = T.view;
+  $("view3dLink").href = "viewer.html?page=" + (CONFIG.targetMap[0] || 1) + "&lang=" + lang;
+  $("errView3d").textContent = T.errView3d;
+  $("errView3d").href = "viewer.html?lang=" + lang;
+  $("retryBtn").textContent = T.retry;
+  setButtonLabel("replayBtn", T.replay);
+  setButtonLabel("resetBtn", T.reset);
+  setButtonLabel("homeBtn", ({ en: "Back", bm: "Kembali", dsn: "Nakatalib" })[lang]);
+  setButtonLabel("muteBtn", ({ en: "Mute narration", bm: "Senyapkan narasi", dsn: "Ponompodo do suara" })[lang]);
+  $("controls").setAttribute("aria-label", ({ en: "AR controls", bm: "Kawalan AR", dsn: "Kawalan AR" })[lang]);
+  $("modelLabel").textContent = T.loading;
+  $("tips").innerHTML = T.tips.map(x => `<li>${x}</li>`).join("");
+  $("homeBtn").href = "index.html?lang=" + lang;
+
+  const chips = $("langChips");
+  chips.innerHTML = `<p class="legend">${T.pickLang}</p>`;
+  CONFIG.languages.forEach(L => {
+    const b = document.createElement("button");
+    b.className = "chip" + (L.code === lang ? " active" : "");
+    b.textContent = L.native;
+    b.onclick = () => changeLanguage(L.code);
+    chips.appendChild(b);
+  });
+
+  const arLang = $("arLang");
+  arLang.setAttribute("aria-label", T.pickLang);
+  if (!arLang.childElementCount) CONFIG.languages.forEach(L => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.dataset.lang = L.code;
+    b.textContent = L.label;
+    b.title = L.native;
+    b.setAttribute("aria-label", L.native);
+    b.onclick = () => changeLanguage(L.code);
+    arLang.appendChild(b);
+  });
+  for (const b of arLang.children) b.setAttribute("aria-pressed", String(b.dataset.lang === lang));
+  if (activePage) showBadge(activePage);
+  if (captionPage) setStoryHUD(captionPage);
+  updatePlayUI();
+}
+
+function setButtonLabel(id, text) {
+  $(id).setAttribute("aria-label", text);
+  $(id).title = text;
+}
+
+function changeLanguage(code) {
+  if (code === lang) return;
+  lang = code;
+  try { localStorage.setItem("lang", lang); } catch (_) {}
+  applyStrings();
+  if (captionPage) playNarration(captionPage);
+  if (arReady) {
+    if (!activePage) setScanHint(true);
+    prefetchAudio();
+  }
+}
+
+function showSheet(id) {
+  ["startSheet", "bootSheet", "errorSheet"].forEach(s => { $(s).hidden = (s !== id); });
+}
+
+function getStoryCopy(n) {
+  const page = CONFIG.pages[n - 1];
+  const contentLang = lang === "bm" ? "ms" : lang === "dsn" ? "ds" : lang;
+  return page?.content?.[contentLang] || page?.content?.en;
+}
+
+function setStoryHUD(n) {
+  captionPage = n;
+  const text = n == null ? "" : (getStoryCopy(n)?.text || "");
+  $("storyText").textContent = text;
+  $("storyCaption").hidden = !text;
+  $("controls").classList.toggle("off", n == null);
+}
+
+function showBadge(n) {
+  const b = $("pageBadge");
+  if (n == null) { b.textContent = ""; b.classList.add("off"); return; }
+  const copy = getStoryCopy(n);
+  b.textContent = (T.pageWord || "Page") + " " + n + (copy ? " · " + copy.title : "");
+  b.title = b.textContent;
+  b.classList.remove("off");
+}
+function setScanHint(on) {
+  const h = $("hint");
+  if (on) { h.textContent = "🔍 " + T.tipIdle; h.classList.remove("off"); }
+  else h.classList.add("off");
+}
+let vfTimer = 0;
+function setViewfinder(on) {
+  const v = $("viewfinder");
+  if (!v) return;
+  clearTimeout(vfTimer);
+  if (on) {
+    v.hidden = false;
+    requestAnimationFrame(() => v.classList.remove("dim"));
+  } else {
+    v.classList.add("dim");
+    vfTimer = setTimeout(() => { if (v.classList.contains("dim")) v.hidden = true; }, 260);
+  }
+}
+function setModelLoading(on) { $("modelLoading").hidden = !on; }
+
+// ---------- 音频 ----------
+function playNarration(pageNo) {
+  const p = CONFIG.pages[pageNo - 1];
+  const src = p && p.audio[lang];
+  if (!src) return;
+  wantPlay = true;
+
+  const start = () => { if (wantPlay && !muted && audio.getAttribute("src") === src) audio.play().catch(() => {}); };
+
+  if (audio.getAttribute("src") === src) {
+    audio.currentTime = 0;
+    start();
+    updatePlayUI();
+    return;
+  }
+  audio.pause();
+  audio.src = src;
+  audio.load();
+  let fired = false;
+  const once = () => { if (fired) return; fired = true; audio.removeEventListener("canplay", once); audio.removeEventListener("loadeddata", once); start(); };
+  audio.addEventListener("canplay", once);
+  audio.addEventListener("loadeddata", once);
+  setTimeout(() => { if (!fired) { fired = true; start(); } }, 400);
+  updatePlayUI();
+}
+
+function prefetchAudio() {
+  const list = CONFIG.pages.map(p => p.audio && p.audio[lang]).filter(Boolean);
+  let i = 0;
+  (function next() {
+    if (i >= list.length) return;
+    const u = list[i++];
+    fetch(u, { cache: "force-cache" }).catch(() => {}).finally(() => setTimeout(next, 120));
+  })();
+}
+function updatePlayUI() {
+  const playing = !audio.paused && !audio.ended;
+  const pauseIcon = document.querySelector(".i-pause");
+  const playIcon = document.querySelector(".i-play");
+  if (pauseIcon) pauseIcon.style.display = playing ? "" : "none";
+  if (playIcon) playIcon.style.display = playing ? "none" : "";
+  setButtonLabel("playBtn", playing ? T.pause : T.play);
+}
+
+// ---------- 模型：锁定在识别到的书页上 ----------
+const cache = new Map();   // pageNo -> { wrapper, model, mixer, clips, anim }
+const pendingLoads = new Map();  // pageNo -> Promise（避免重复识别时并发下载）
+let currentItem = null;
+let shownPage = 0;
+const USE_LRU = 2;         // 内存里最多同时保留 2 个模型
+
+// 手势：绕模型旋转 + 捏合缩放
+let az = 0, elv = 0, zoom = 1, lastTouch = 0;
+const ZOOM_MIN = 0.45, ZOOM_MAX = 3.0;
+
+// 模型严格贴合书页：姿态完全由 MindAR 解算的目标位姿决定，
+// 手机/书本怎么倾斜，模型就跟着怎么倾斜（不再叠加陀螺仪倾斜，
+// 否则把书举到眼前时模型会歪掉，和真实空间对不上）。
+function applyPivot(item) {
+  if (!item) return;
+  item.wrapper.rotation.set(elv * Math.PI / 180, az * Math.PI / 180, 0);
+  const view = $("ar-container");
+  const aspect = view.clientWidth / Math.max(1, view.clientHeight);
+  // Keep more of the model in view on a narrow phone without moving its anchor.
+  const viewportScale = aspect >= 1 ? 1 : Math.min(1, Math.max(0.61, 0.40 + 0.56 * aspect));
+  item.wrapper.scale.setScalar(zoom * viewportScale);
+}
+
+let dracoLoader = null, gltfLoader = null;
+function getLoader() {
+  if (gltfLoader) return gltfLoader;
+  dracoLoader = new DRACOLoader();
+  dracoLoader.setDecoderPath("./libs/three.js-r132/examples/js/libs/draco/gltf/");
+  gltfLoader = new GLTFLoader();
+  gltfLoader.setDRACOLoader(dracoLoader);
+  return gltfLoader;
+}
+
+// 把模型按包围盒归一化到“书页宽度”的固定比例，避免每页大小不一
+function normalizeModel(model, pageData) {
+  const box = getStoryBounds(THREE, model);
+  if (box.isEmpty()) return null;
+  const size = box.getSize(new THREE.Vector3());
+  const center = box.getCenter(new THREE.Vector3());
+  const maxDim = Math.max(size.x, size.y, size.z) || 1;
+  // config.scale = 0.5 时，模型最大边约等于 0.9 个目标图宽度
+  const s = (0.9 / maxDim) * (pageData.scale / 0.5);
+  model.scale.setScalar(s);
+  // 水平方向居中；垂直方向把模型底面放到书页平面上（原来是按几何中心对齐，
+  // 会有一半穿到页面下方，看起来"不在中间"）
+  model.position.set(-center.x * s, -box.min.y * s, -center.z * s);
+  box.min.multiplyScalar(s).add(model.position);
+  box.max.multiplyScalar(s).add(model.position);
+  return box;
+}
+
+function disposeItem(item) {
+  if (!item) return;
+  try {
+    if (item.mixer) item.mixer.stopAllAction();
+    if (item.life && item.life.points) {
+      item.life.points.geometry.dispose();
+      if (item.life.points.material) {
+        item.life.points.material.map && item.life.points.material.map.dispose();
+        item.life.points.material.dispose();
+      }
+      item.life = null;
+    }
+    item.wrapper.parent && item.wrapper.parent.remove(item.wrapper);
+    item.model.traverse(o => {
+      if (o.isMesh) {
+        o.geometry && o.geometry.dispose();
+        const mats = Array.isArray(o.material) ? o.material : [o.material];
+        mats.forEach(m => {
+          if (!m) return;
+          Object.values(m).forEach(v => { if (v && v.isTexture) v.dispose(); });
+          m.dispose && m.dispose();
+        });
+      }
+    });
+  } catch (e) { console.warn("dispose", e); }
+}
+
+function trimCache(keepPage) {
+  if (cache.size <= USE_LRU) return;
+  for (const [pageNo, item] of cache) {
+    if (pageNo === keepPage || pageNo === shownPage || pageNo === activePage) continue;
+    disposeItem(item);
+    cache.delete(pageNo);
+    break;
+  }
+}
+
+function loadPageModel(pageNo) {
+  const pageData = CONFIG.pages[pageNo - 1];
+  const anchor = anchors[pageNo - 1];
+  if (!pageData || !anchor) return Promise.reject(new Error("no page"));
+  if (pendingLoads.has(pageNo)) return pendingLoads.get(pageNo);   // 重复识别不重复下载
+
+  const task = (async () => {
+    const onProgress = (loaded, total) => {
+      const label = $("modelLabel");
+      if (!label || activePage !== pageNo) return;
+      if (total) {
+        label.textContent = T.loading + " " + Math.round(loaded / total * 100) + "%  (" +
+          (loaded / 1048576).toFixed(1) + " / " + (total / 1048576).toFixed(1) + " MB)";
+      } else {
+        label.textContent = T.loading + " " + (loaded / 1048576).toFixed(1) + " MB";
+      }
+    };
+    const buf = pageNo === 3 ? await takePage3Bytes(onProgress) : await fetchModel(pageData.model, onProgress);
+
+    const gltf = await new Promise((resolve, reject) => {
+      let done = false;
+      const timer = setTimeout(() => {
+        if (done) return;
+        done = true;
+        reject(new Error("MODEL_TIMEOUT"));
+      }, 90000);
+      try {
+        getLoader().parse(buf, "", (g) => { if (!done) { done = true; clearTimeout(timer); resolve(g); } },
+          (e) => { if (!done) { done = true; clearTimeout(timer); reject(e); } });
+      } catch (e) {
+        if (!done) { done = true; clearTimeout(timer); reject(e); }
+      }
+    });
+
+    const model = gltf.scene;
+    prepareStoryModel(model);
+    // Page 3's exported character bounds are in the bind pose, far from the
+    // animated meshes. Three.js r132 can incorrectly cull them as the page turns.
+    if (pageNo === 3) model.traverse(node => {
+      if (node.isSkinnedMesh) node.frustumCulled = false;
+    });
+    const localBounds = normalizeModel(model, pageData);
+
+    const wrapper = new THREE.Group();         // 手势旋转 / 缩放
+    wrapper.position.set(...pageData.position);
+    wrapper.add(model);
+    wrapper.visible = false;
+    anchor.presentation.add(wrapper);
+
+    const mixer = new THREE.AnimationMixer(model);
+    const exportedClips = gltf.animations || [];
+    const clips = pageNo === 3 ? selectPage3Clips(exportedClips) : exportedClips;
+    const speed = CONFIG.animSpeed || 1;
+    clips.forEach(c => {
+      const a = mixer.clipAction(c);
+      a.loop = THREE.LoopRepeat;
+      a.timeScale = speed;
+    });
+
+    const item = { wrapper, model, mixer, clips, life: null };
+
+    // 生命感层：树叶轻摆 / 呼吸 / 浮尘（在页面坐标系里分布）
+    if (window.NRLife && localBounds) {
+      const sz2 = localBounds.getSize(new THREE.Vector3());
+      const c2 = localBounds.getCenter(new THREE.Vector3());
+      item.life = window.NRLife.attach(THREE, wrapper, {
+        radius: Math.max(sz2.x, sz2.z) * 0.55,
+        height: sz2.y * 1.15,
+        count: 36,
+        animatedNames: window.NRLife.animatedNamesOf(clips)
+      });
+      if (item.life.points) {
+        item.life.points.position.set(c2.x, localBounds.min.y, c2.z);
+      }
+    }
+
+    cache.set(pageNo, item);
+    trimCache(pageNo);
+    return item;
+  })();
+
+  const guarded = task.finally(() => pendingLoads.delete(pageNo));
+  pendingLoads.set(pageNo, guarded);
+  return guarded;
+}
+
+function fetchModel(url, onProgress) {
+  return new Promise((resolve, reject) => {
+    const x = new XMLHttpRequest();
+    x.open("GET", url, true);
+    x.responseType = "arraybuffer";
+    x.onprogress = (e) => onProgress(e.loaded, e.lengthComputable ? e.total : 0);
+    x.onload = () => (x.status >= 200 && x.status < 300 ? resolve(x.response) : reject(new Error("HTTP_" + x.status)));
+    x.onerror = () => reject(new Error("MODEL_NETWORK"));
+    x.send();
+  });
+}
+
+// Prewarm only the bytes of page 3. The normal loader still receives the exact original GLB.
+let page3Transfer = null;
+function startPage3Transfer() {
+  if (page3Transfer) return page3Transfer;
+  const model = CONFIG.pages[2].model;
+  const transfer = { progress: null, onProgress: null, promise: null };
+  const progress = (loaded, total) => {
+    transfer.progress = [loaded, total];
+    transfer.onProgress?.(loaded, total);
+  };
+  transfer.promise = (async () => {
+    if (typeof DecompressionStream === "function") {
+      try {
+        const compressed = await fetchModel(model + ".gz", progress);
+        const signature = new Uint8Array(compressed, 0, Math.min(4, compressed.byteLength));
+        if (signature[0] === 0x1f && signature[1] === 0x8b) {
+          const stream = new Blob([compressed]).stream().pipeThrough(new DecompressionStream("gzip"));
+          return await new Response(stream).arrayBuffer();
+        }
+        if (signature.length === 4 && new DataView(compressed).getUint32(0, true) === 0x46546c67) return compressed;
+      } catch (error) {
+        console.warn("Page 3 compressed transfer unavailable; using original GLB.", error);
+      }
+    }
+    return fetchModel(model, progress);
+  })().catch(error => {
+    if (page3Transfer === transfer) page3Transfer = null;
+    throw error;
+  });
+  page3Transfer = transfer;
+  return transfer;
+}
+
+async function takePage3Bytes(onProgress) {
+  const transfer = startPage3Transfer();
+  transfer.onProgress = onProgress;
+  if (transfer.progress) onProgress(...transfer.progress);
+  try { return await transfer.promise; }
+  finally { if (page3Transfer === transfer) page3Transfer = null; }
+}
+
+function prewarmPage3() {
+  const connection = navigator.connection;
+  if (connection?.saveData || /(^slow-|2g|3g)/.test(connection?.effectiveType || "")) return;
+  if (!arReady || document.hidden || activePage || cache.has(3) || pendingLoads.has(3)) return;
+  startPage3Transfer().promise.catch(() => {});
+}
+
+// Page 3 has an aggregate clip and several alternate takes that animate the
+// same bones. Play one original action per rig, plus its facial track, rather
+// than letting the mixer average the different poses into tiny movements.
+function selectPage3Clips(clips) {
+  const sceneActions = [
+    "Kedipan", "Anggukan kepala", "Animation", "Ayam menoleh kiri dan kanan", "Bercerita dengan tongkat",
+    "Frustrated complaint | body • 6s loop.001", "Frustrated complaint | face • 6s loop.001",
+    "Frustrated complaint | body • 6s loop", "Frustrated complaint | face • 6s loop"
+  ];
+  const byName = new Map(clips.map(clip => [clip.name, clip]));
+  const selected = sceneActions.map(name => byName.get(name)).filter(Boolean);
+  return selected.length === sceneActions.length ? selected : clips.slice(0, 1);
+}
+
+function playAnim(item) {
+  if (CONFIG.animClip < 0) return;
+  item.clips.forEach(c => item.mixer.clipAction(c).reset().play());
+}
+
+function showItem(pageNo) {
+  cache.forEach((it, key) => { it.wrapper.visible = (key === pageNo); });
+  const item = cache.get(pageNo);
+  if (!item) return;
+  item.wrapper.visible = true;
+  lighting.setPage(pageNo);
+  if (CONFIG.animClip < 0) return;
+  if (item.storySequence === undefined) {
+    item.storySequence = startStorySequence(THREE, item.mixer, item.clips, CONFIG.animSpeed || 1, true);
+  }
+  if (item.storySequence) return;
+  item.clips.forEach(c => {
+    const a = item.mixer.clipAction(c);
+    if (!a.isRunning()) a.reset().play();
+  });
+}
+
+// ---------- 识别 ----------
+let hideTimer = 0, wasHidden = true, scanRevision = 0;
+const LOST_GRACE_MS = 1700;
+const anchors = [];
+
+function updateAnchorPoses() {
+  for (const anchor of anchors) {
+    if (!anchor.group.visible) continue;
+    anchor.presentation.matrix.copy(anchor.group.matrix);
+    anchor.presentation.matrixWorldNeedsUpdate = true;
+    anchor.presentation.visible = true;
+  }
+}
+
+function resetView(item) {
+  az = 0; elv = 0; zoom = 1;
+  applyPivot(item);
+}
+
+async function onFound(ai) {
+  const pageNo = CONFIG.targetMap[ai];
+  if (!pageNo) return;
+  clearTimeout(hideTimer);
+  setScanHint(false);
+  setViewfinder(false);
+  if (captionPage !== pageNo) setStoryHUD(null);
+
+  const revision = ++scanRevision;
+  if (shownPage && shownPage !== pageNo) {
+    const previous = cache.get(shownPage);
+    if (previous) previous.wrapper.visible = false;
+    audio.pause();
+    wasHidden = true;
+  }
+  activePage = pageNo;
+
+  showBadge(pageNo);
+
+  let item = cache.get(pageNo);
+  if (!item) {
+    setModelLoading(true);
+    $("modelLabel").textContent = T.loading;
+    try {
+      item = await loadPageModel(pageNo);
+      if (revision !== scanRevision || activePage !== pageNo) return;
+    } catch (e) {
+      if (revision !== scanRevision || activePage !== pageNo) return;
+      setModelLoading(false);
+      showBadge(null);
+      failPage = pageNo;
+      $("hint").textContent = "⚠️ " + T.tipMissing.replace("{n}", pageNo) + " · " + T.retryTap;
+      $("hint").dataset.retry = "1";
+      $("hint").classList.remove("off");
+      return;
+    }
+  }
+  failPage = 0;
+  $("hint").dataset.retry = "";
+  setModelLoading(false);
+
+  // 换页才重播旁白；同页重新识别则接着听
+  if (pageNo !== shownPage) {
+    shownPage = pageNo;
+    playNarration(pageNo);
+    resetView(item);
+  } else if (wantPlay && !muted && audio.paused && audio.src) {
+    audio.play().catch(() => {});
+  }
+  if (wasHidden) resetView(item);
+  wasHidden = false;
+  applyPivot(item);
+  showItem(pageNo);
+  setStoryHUD(pageNo);
+  trimCache(pageNo);
+  prefetchNeighbours(pageNo);
+}
+
+// 翻到某页后，优先把相邻两页放进缓存 → 下次翻页几乎秒出
+function prefetchNeighbours(n) {
+  if (navigator.connection?.saveData) return;
+  const k = n + 1;
+  if (k > CONFIG.pages.length || cache.has(k) || pendingLoads.has(k)) return;
+  if (k === 3) startPage3Transfer().promise.catch(() => {});
+  else if (!page3Transfer) fetch(CONFIG.pages[k - 1].model, { cache: "force-cache" }).catch(() => {});
+}
+
+function onLost(ai) {
+  const pageNo = CONFIG.targetMap[ai];
+  if (!pageNo || activePage !== pageNo) return;
+  const revision = scanRevision;
+  clearTimeout(hideTimer);
+  hideTimer = setTimeout(() => {
+    if (activePage !== pageNo || scanRevision !== revision) return;
+    activePage = null;
+    ++scanRevision;
+    showBadge(null);
+    setModelLoading(false);
+    cache.forEach(it => { it.wrapper.visible = false; });
+    audio.pause();
+    wasHidden = true;
+    setScanHint(true);
+    setViewfinder(true);
+    setStoryHUD(null);
+  }, LOST_GRACE_MS);
+}
+
+// ---------- 相机画面尺寸修正 ----------
+// 交给 MindAR 自己算（它会把 video 拉成 cover 并保持投影一致），不要再手动改 aspect/fov，
+// 否则相机画面会偏移、模型和书页对不上。
+function refit() {
+  if (!mindar) return;
+  applyPivot(currentPivot());
+  try { mindar.resize(); return; } catch (e) {}
+  if (!renderer || !camera) return;
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+}
+
+// ---------- 启动 ----------
+function showError(e) {
+  console.error("[AR]", e);
+  const code = (e && (e.error || e.name || e.message)) || "ERROR";
+  document.body.setAttribute("data-err", code);
+  $("topbar").hidden = true;
+  setScanHint(false);
+  const vf = $("viewfinder");
+  vf.hidden = true; vf.classList.add("dim");
+  setStoryHUD(null);
+  $("errTitle").textContent = T.errTitle;
+  $("errMsg").innerHTML = T.errBody +
+    "<br><small style='display:block;margin-top:10px;opacity:.65;font-family:ui-monospace,monospace'>" + code + "</small>";
+  showSheet("errorSheet");
+}
+
+let arReady = false;
+let camWatchTimer = 0;
+let restartingCam = false;
+
+function cameraEl() { return document.querySelector("#ar-container video"); }
+
+// 手机常见问题：切到别的 App 再回来 / 浏览器回收相机 → 画面全黑。
+// 这里每 1.2 秒检查一次：视频被暂停就重新 play，track 已结束就整块重启相机。
+function startCameraWatch() {
+  clearInterval(camWatchTimer);
+  camWatchTimer = setInterval(() => {
+    if (restartingCam) return;
+    const v = cameraEl();
+    if (!v) return;
+    if (document.hidden) return;
+    const tracks = v.srcObject && v.srcObject.getVideoTracks ? v.srcObject.getVideoTracks() : [];
+    const dead = tracks.length === 0 || tracks.every(t => t.readyState === "ended");
+    if (dead && arReady) { restartCamera(); return; }
+    if (v.paused && arReady) v.play().catch(() => {});
+    const r = v.getBoundingClientRect();
+    if (v.videoWidth && (r.width < 2 || r.height < 2)) refit();   // 尺寸掉了就重算一次
+  }, 1200);
+}
+
+async function restartCamera() {
+  if (restartingCam || !mindar) return;
+  restartingCam = true;
+  arReady = false;
+  try {
+    if ($("hint")) { $("hint").textContent = T.bootCamera; $("hint").classList.remove("off"); }
+    try { mindar.stop(); } catch (e) {}
+    await new Promise(r => setTimeout(r, 400));
+    await mindar.start();
+    arReady = true;
+    refit();
+    [300, 900, 1800].forEach(t => setTimeout(refit, t));
+    const v = cameraEl();
+    if (v) { v.muted = true; v.setAttribute("playsinline", ""); v.play().catch(() => {}); }
+    setScanHint(true);
+  } catch (e) {
+    console.warn("[AR] camera restart failed", e);
+    showError(e);
+  } finally {
+    restartingCam = false;
+  }
+}
+
+// 真实的启动进度：先自己把 tracker 拉下来（带百分比），MindAR 随后直接用缓存
+function setBoot(label, frac, note) {
+  const pct = Math.max(0, Math.min(100, Math.round(frac * 100)));
+  if (label) $("bootLabel").textContent = label;
+  $("bootBar").style.width = pct + "%";
+  $("bootPct").textContent = note || (pct + "%");
+}
+function downloadTarget(url) {
+  return new Promise((resolve, reject) => {
+    const x = new XMLHttpRequest();
+    x.open("GET", url, true);
+    x.responseType = "arraybuffer";
+    x.onprogress = (e) => {
+      if (!e.lengthComputable) return setBoot(null, 0.1 + Math.min(0.6, e.loaded / 10485760 * 0.6));
+      const mb = e.loaded / 1048576, total = e.total / 1048576;
+      setBoot(null, 0.06 + (e.loaded / e.total) * 0.70, mb.toFixed(1) + " / " + total.toFixed(0) + " MB");
+    };
+    x.onload = () => (x.status >= 200 && x.status < 300 ? resolve() : reject(new Error("TARGET_HTTP_" + x.status)));
+    x.onerror = () => reject(new Error("TARGET_LOAD_FAILED"));
+    x.ontimeout = () => reject(new Error("TARGET_TIMEOUT"));
+    x.send();
+  });
+}
+
+async function startAR() {
+  const okHost = /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
+  if (location.protocol !== "https:" && !okHost) return showError(new Error("INSECURE_CONTEXT"));
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return showError(new Error("NotFoundError"));
+
+  showSheet("bootSheet");
+  setBoot(T.bootTarget, 0.06);
+
+  // 相机迟迟不出画面时给出明确提示，而不是一直干等（含相机授权等待）
+  const watchdog = setTimeout(() => {
+    if (arReady) return;
+    const v = document.querySelector("#ar-container video");
+    if (v && v.videoWidth > 0) return;
+    showError(new Error("CAMERA_START_TIMEOUT"));
+  }, 25000);
+  window.__arWatchdog = watchdog;
+
+  // 在点击手势里解锁音频，否则自动播放会被拦
+  try {
+    const warm = CONFIG.pages[0] && CONFIG.pages[0].audio[lang];
+    if (warm) {
+      audio.src = warm; audio.currentTime = 0;
+      const pr = audio.play();
+      if (pr && pr.then) pr.then(() => { audio.pause(); audio.currentTime = 0; }).catch(() => {});
+    }
+  } catch (e) {}
+
+  try {
+    // 10 MB 的识别数据：显示真实下载进度（失败就让 MindAR 自己去试）
+    if (!window.__targetPrefetched) {
+      try {
+        await downloadTarget("assets/targets/target1.mind");
+        window.__targetPrefetched = true;
+      } catch (e) { console.warn("target prefetch", e); }
+    }
+    setBoot(T.bootCamera, 0.78);
+
+    if (!renderer) {
+      mindar = new MindARThree({
+        container: document.querySelector("#ar-container"),
+        imageTargetSrc: "assets/targets/target1.mind",
+        maxTrack: 1,
+        uiLoading: "no", uiScanning: "no", uiError: "no"
+      });
+      scene = mindar.scene;
+      camera = mindar.camera;
+      renderer = mindar.renderer;
+
+      lighting = setupStoryLighting(THREE, renderer, scene, "ar");
+
+      CONFIG.pages.forEach((p, i) => {
+        const anchor = mindar.addAnchor(i);
+        // MindAR hides its raw anchor immediately. Render under an independent
+        // group so a short dropout can keep the last valid marker pose.
+        anchor.presentation = new THREE.Group();
+        anchor.presentation.matrixAutoUpdate = false;
+        anchor.presentation.visible = false;
+        scene.add(anchor.presentation);
+        anchors[i] = anchor;
+        anchor.onTargetFound = () => onFound(i);
+        anchor.onTargetLost = () => onLost(i);
+      });
+
+      const clock = new THREE.Clock();
+      renderer.setAnimationLoop(() => {
+        const dt = clock.getDelta();
+        const el = clock.elapsedTime;
+        updateAnchorPoses();
+
+        cache.forEach(it => {
+          if (!it.wrapper.visible) return;
+          if (it.mixer) it.mixer.update(dt);
+          if (it.life) it.life.update(dt, el);
+        });
+        renderer.render(scene, camera);
+      });
+    }
+
+    await mindar.start();
+    arReady = true;
+    setTimeout(prewarmPage3, 1200);
+    clearTimeout(watchdog);
+    setBoot(T.bootCamera, 1);
+    refit();
+    [300, 800, 1600, 3000].forEach(t => setTimeout(refit, t));
+
+    // 相机 video：有的手机首次 play() 会被拦或在切后台后停住 → 连续重试几次
+    const v = document.querySelector("#ar-container video");
+    if (v) {
+      v.muted = true; v.setAttribute("playsinline", ""); v.setAttribute("webkit-playsinline", "");
+      let tries = 0;
+      const kick = () => {
+        if (!v.isConnected) return;
+        v.play().catch(() => {});
+        if (v.paused && tries++ < 8) setTimeout(kick, 400);
+      };
+      kick();
+    }
+    startCameraWatch();
+
+    showSheet(null);
+    $("topbar").hidden = false;
+    setViewfinder(true);
+    setScanHint(true);
+    prefetchAudio();
+    prefetchNeighbours(1);   // 只预取相邻页，避免一次拉 29MB
+  } catch (e) {
+    showError(e);
+  }
+}
+
+// 后台按顺序把 12 页模型放进浏览器缓存（不解析、不占内存），
+// 这样后面翻到哪页几乎瞬间出模型；用户正在下载的那页优先。
+const prefetchQueue = [];
+let prefetchTimer = 0;
+
+function queuePrefetchAll() {
+  if (navigator.connection && navigator.connection.saveData) return;
+  prefetchQueue.length = 0;
+  for (let i = 1; i <= CONFIG.pages.length; i++) {
+    if (!cache.has(i)) prefetchQueue.push(i);
+  }
+  runPrefetch();
+}
+
+function runPrefetch() {
+  clearTimeout(prefetchTimer);
+  if (prefetchQueue.length === 0) return;
+  if (pendingLoads.size > 0 || cache.size === 0) {          // 用户正在加载时让路
+    prefetchTimer = setTimeout(runPrefetch, 1200);
+    return;
+  }
+  const n = prefetchQueue.shift();
+  if (cache.has(n)) { prefetchTimer = setTimeout(runPrefetch, 400); return; }
+  const p = CONFIG.pages[n - 1];
+  if (!p) return;
+  fetch(p.model, { cache: "force-cache" })
+    .catch(() => {})
+    .finally(() => { prefetchTimer = setTimeout(runPrefetch, 600); });
+}
+
+function prefetchModel(n) {
+  if (navigator.connection && navigator.connection.saveData) return;
+  const p = CONFIG.pages[n - 1];
+  if (!p) return;
+  setTimeout(() => { fetch(p.model, { cache: "force-cache" }).catch(() => {}); }, 2000);
+}
+
+// ---------- 手势 ----------
+const stage = $("ar-container");
+const pointers = new Map();
+let pinchStart = 0, zoomStart = 1, dragPrev = null;
+
+function currentPivot() { return cache.get(shownPage) || null; }
+function spread() {
+  const a = [...pointers.values()];
+  if (a.length < 2) return 0;
+  return Math.hypot(a[0].x - a[1].x, a[0].y - a[1].y);
+}
+function onUI(e) {
+  const t = e.target;
+  return !!(t && t.closest && t.closest("#topbar, #controls, #hint, .viewfinder, .sheet, button, select, a"));
+}
+
+stage.addEventListener("pointerdown", e => {
+  if (onUI(e)) return;
+  const item = currentPivot();
+  if (!item) return;
+  pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (pointers.size === 2) { pinchStart = spread(); zoomStart = zoom; }
+  dragPrev = { x: e.clientX, y: e.clientY };
+  lastTouch = performance.now();
+  try { stage.setPointerCapture(e.pointerId); } catch (_) {}
+});
+
+stage.addEventListener("pointermove", e => {
+  const item = currentPivot();
+  if (!item || !pointers.has(e.pointerId)) return;
+  pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  lastTouch = performance.now();
+
+  if (pointers.size >= 2) {
+    const d = spread();
+    if (pinchStart > 0 && d > 0) {
+      zoom = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, zoomStart * (d / pinchStart)));
+      applyPivot(item);
+    }
+    return;
+  }
+  if (dragPrev) {
+    az += (e.clientX - dragPrev.x) * 0.32;
+    elv += (e.clientY - dragPrev.y) * 0.22;
+    elv = Math.max(-60, Math.min(60, elv));
+    dragPrev = { x: e.clientX, y: e.clientY };
+    applyPivot(item);
+  }
+  if (e.cancelable) e.preventDefault();
+}, { passive: false });
+
+function pointerUp(e) {
+  pointers.delete(e.pointerId);
+  if (pointers.size < 2) pinchStart = 0;
+  if (pointers.size === 0) dragPrev = null;
+  lastTouch = performance.now();
+}
+stage.addEventListener("pointerup", pointerUp);
+stage.addEventListener("pointercancel", pointerUp);
+stage.addEventListener("pointerleave", pointerUp);
+
+stage.addEventListener("wheel", e => {
+  const item = currentPivot();
+  if (!item) return;
+  e.preventDefault();
+  zoom = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, zoom * (1 - Math.sign(e.deltaY) * 0.08)));
+  applyPivot(item);
+  lastTouch = performance.now();
+}, { passive: false });
+
+// ---------- 控制条 ----------
+["play", "pause", "ended"].forEach(ev => audio.addEventListener(ev, updatePlayUI));
+
+document.addEventListener("pointerdown", () => {
+  if (wantPlay && activePage && audio.paused && !muted) audio.play().catch(() => {});
+}, { passive: true });
+
+$("playBtn").onclick = () => {
+  if (!activePage) return;
+  if (audio.ended) playNarration(activePage);
+  else if (audio.paused) { wantPlay = true; audio.play().catch(() => {}); }
+  else { wantPlay = false; audio.pause(); }
+  updatePlayUI();
+};
+$("replayBtn").onclick = () => { if (activePage) playNarration(activePage); };
+$("resetBtn").onclick = () => { const item = currentPivot(); az = 0; elv = 0; zoom = 1; applyPivot(item); };
+$("muteBtn").onclick = () => {
+  muted = !muted; audio.muted = muted;
+  $("muteBtn").setAttribute("aria-pressed", muted);
+  $("muteOn").style.display = muted ? "none" : "";
+  $("muteOff").style.display = muted ? "" : "none";
+};
+$("retryBtn").onclick = startAR;
+$("startBtn").onclick = startAR;
+$("hint").onclick = async () => {
+  const v = document.querySelector("#ar-container video");
+  if (v) v.play().catch(() => {});
+  if (!failPage || failPage !== activePage) return;
+  const ai = CONFIG.targetMap.indexOf(failPage);
+  if (!anchors[ai]?.group.visible) return;
+  failPage = 0;
+  $("hint").dataset.retry = "";
+  $("hint").classList.add("off");
+  await onFound(ai);
+};
+
+window.addEventListener("orientationchange", () => setTimeout(refit, 300));
+window.addEventListener("resize", () => setTimeout(refit, 200));
+if (window.visualViewport) {
+  window.visualViewport.addEventListener("resize", () => setTimeout(refit, 150));
+}
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) {
+    audio.pause();
+    return;
+  }
+  // 回到前台：先把视频叫醒，尺寸重算，必要时由 watch 触发重启
+  const v = cameraEl();
+  if (v) v.play().catch(() => {});
+  setTimeout(refit, 250);
+});
+window.addEventListener("pageshow", () => {
+  const v = cameraEl();
+  if (v) v.play().catch(() => {});
+  setTimeout(refit, 300);
+});
+
+// ---------- 调试面板 ----------
+const dbgEl = $("dbg");
+if (params.get("debug") === "1") {
+  dbgEl.style.display = "block";
+  // 调试用：可在控制台里手动触发识别流程（无相机时也能测模型加载）
+  window.__ar = { onFound, onLost, cache, showItem, anchors };
+  setInterval(() => {
+    const v = document.querySelector("#ar-container video");
+    let out = "found " + (activePage || "-") + "  video " + (v ? v.videoWidth + "x" + v.videoHeight : "-");
+    const item = currentPivot();
+    if (item) {
+      const box = new THREE.Box3().setFromObject(item.wrapper);
+      const size = box.getSize(new THREE.Vector3());
+      out += "\nscale " + item.model.scale.x.toFixed(3) +
+             "\nbb " + size.x.toFixed(2) + " " + size.y.toFixed(2) + " " + size.z.toFixed(2) +
+             "\naz " + az.toFixed(0) + " el " + elv.toFixed(0) + " zoom " + zoom.toFixed(2);
+    }
+    dbgEl.textContent = out;
+  }, 700);
+}
+
+applyStrings();
+window.__nrReady = true;
+</script>
+</body>
+</html>

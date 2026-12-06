@@ -1,0 +1,460 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+<title>Nunuk Ragang · 3D</title>
+<style>
+  :root{--gold:#e9b548;--gold2:#f6cf76;--orange:#ee9a35;--orange2:#e5842a;--cream:#f4ecdc;--muted:#a9c0a4;}
+  html,body{margin:0;height:100%;overflow:hidden;font-family:system-ui,sans-serif;color:var(--cream);font-size:18px;
+            overscroll-behavior:none;touch-action:none;-webkit-user-select:none;user-select:none;background:radial-gradient(circle at 50% 42%,#4c3722 0%,#2c2117 34%,#151210 64%,#0a0908 100%)}
+  #scene{position:fixed;inset:0;z-index:0;display:block;width:100%;height:100%;touch-action:none}
+  #bg-art{position:fixed;inset:-12%;z-index:-2;background:url('assets/pages/cover.jpg') center/cover no-repeat;
+          filter:blur(30px) saturate(1.15);opacity:.22;transform:scale(1.12)}
+  #bg{position:fixed;inset:0;z-index:-1;background:radial-gradient(circle at 50% 42%,rgba(140,100,54,.80) 0%,rgba(86,62,36,.58) 36%,rgba(30,23,16,.88) 62%,rgba(12,10,8,.97) 100%)}
+  #hud{position:fixed;left:0;right:0;top:0;padding:14px;display:flex;justify-content:space-between;
+       align-items:center;z-index:5;gap:8px}
+  .pill{color:var(--cream);background:rgba(22,18,13,.72);padding:11px 16px;border-radius:999px;font-size:1rem;
+        font-weight:600;text-decoration:none;border:1px solid rgba(233,181,72,.3);font-family:inherit;cursor:pointer;
+        backdrop-filter:blur(6px)}
+  #homeBtn{display:grid;place-items:center;width:46px;padding:0}
+  #homeBtn svg{width:20px;height:20px}
+  #langbar{display:flex;gap:6px}
+  #langbar button{opacity:.65;min-width:56px;padding:9px 12px}
+  #langbar button.on{opacity:1;background:linear-gradient(135deg,var(--gold),var(--orange2));color:#2a1a05;font-weight:800;border-color:transparent}
+  #info{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);z-index:5;text-align:center;
+        width:100%;padding:0 16px}
+  #scrim{position:fixed;left:0;right:0;bottom:0;height:38vh;z-index:4;pointer-events:none;
+        background:linear-gradient(180deg,rgba(18,14,10,0),rgba(14,11,8,.72) 55%,rgba(8,7,5,.94))}
+  #title{font-family:Georgia,serif;font-size:1.4rem;font-weight:800;margin-bottom:4px;color:var(--cream)}
+  #sub{font-size:.95rem;color:var(--muted)}
+  #nav{display:flex;gap:10px;justify-content:center;margin-top:12px}
+  #nav button{background:rgba(22,18,13,.72);color:var(--cream);border:1px solid rgba(233,181,72,.3);padding:12px 22px;border-radius:999px;
+              font-size:1rem;font-weight:600;font-family:inherit;cursor:pointer}
+  #nav button:disabled{opacity:.3}
+  #note{position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);text-align:center;
+        font-size:1.05rem;line-height:1.8;color:var(--muted);display:none;z-index:5;padding:0 24px}
+  @media (max-width:430px){
+    #hud{padding:12px 10px;gap:6px}
+    .pill{padding:10px 13px;font-size:.95rem}
+    #langbar{gap:4px}
+    #langbar button{min-width:42px;padding:9px 8px}
+  }
+</style>
+</head>
+<body>
+  <div id="bg-art"></div>
+  <div id="bg"></div>
+  <canvas id="scene"></canvas>
+  <div id="hud">
+    <a class="pill" id="homeBtn" href="ar.html" aria-label="back" style="display:none">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
+    </a>
+    <div id="langbar"></div>
+    <button class="pill" id="viewReset" aria-label="reset view" title="Reset view">⟲</button>
+    <button class="pill" id="soundBtn">🔊</button>
+  </div>
+
+  <div id="note"></div>
+  <div id="scrim"></div>
+
+  <div id="info">
+    <div id="title">Page</div>
+    <div id="sub"></div>
+    <div id="nav">
+      <button id="prev">‹</button>
+      <button id="next">›</button>
+    </div>
+  </div>
+
+  <audio id="narration" preload="auto"></audio>
+
+<script src="config.js"></script>
+<script src="life.js?v=life1"></script>
+<script type="importmap">
+{
+  "imports": {
+    "three": "./libs/three.js-r132/build/three.module.js",
+    "three/addons/": "./libs/three.js-r132/examples/jsm/"
+  }
+}
+</script>
+<script type="module">
+import { setupStoryLighting, prepareStoryModel } from "./lighting.js";
+import { getStoryBounds } from "./model-bounds.js";
+import { startStorySequence } from "./story-sequence.js";
+const THREE = await import("three");
+const { GLTFLoader } = await import("three/addons/loaders/GLTFLoader.js");
+const { DRACOLoader } = await import("three/addons/loaders/DRACOLoader.js");
+
+const params = new URLSearchParams(location.search);
+const total = CONFIG.pages.length;
+let page = parseInt(params.get("page") || "1", 10);
+if (!(page >= 1 && page <= total)) page = 1;
+let lang = params.get("lang") || localStorage.getItem("lang") || "en";
+if (!CONFIG.languages.some(l => l.code === lang)) lang = CONFIG.languages[0].code;
+let T = CONFIG.ui[lang] || CONFIG.ui.en;
+
+const audio = document.getElementById("narration");
+const titleEl = document.getElementById("title");
+const subEl = document.getElementById("sub");
+const noteEl = document.getElementById("note");
+const prev = document.getElementById("prev");
+const next = document.getElementById("next");
+let muted = false;
+
+// ---------- three 场景 ----------
+const canvas = document.getElementById("scene");
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+const scene = new THREE.Scene();
+const lighting = setupStoryLighting(THREE, renderer, scene);
+const camera = new THREE.PerspectiveCamera(50, innerWidth / innerHeight, 0.01, 500);
+camera.position.set(0, 0.6, 5);
+
+const turntable = new THREE.Group();
+scene.add(turntable);
+
+const dracoLoader = new DRACOLoader();
+dracoLoader.setDecoderPath("./libs/three.js-r132/examples/js/libs/draco/gltf/");
+const loader = new GLTFLoader();
+loader.setDRACOLoader(dracoLoader);
+
+let currentObj = null, mixer = null, life = null, framedSize = null;
+
+/* ---------------- 镜头：固定机位 + 绕模型 orbit + 捏合缩放 ---------------- */
+const orbit = { tx: 0, ty: 0.4, tz: 0, dist: 3.5, min: 0.4, max: 14, az: 0, el: 18 };
+let camReady = false, userZoom = false;
+let baseDist = 3.5;
+const HOME_EL = 18;
+let returning = false;
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+
+function applyCam() {
+  const az = orbit.az * Math.PI / 180, el = orbit.el * Math.PI / 180;
+  camera.position.set(
+    orbit.tx + orbit.dist * Math.sin(az) * Math.cos(el),
+    orbit.ty + orbit.dist * Math.sin(el),
+    orbit.tz + orbit.dist * Math.cos(az) * Math.cos(el)
+  );
+  camera.lookAt(orbit.tx, orbit.ty, orbit.tz);
+}
+
+function fitCamera() {
+  if (!currentObj || !framedSize) return;
+  const size = framedSize;
+  const aspect = (canvas.clientWidth || innerWidth) / (canvas.clientHeight || innerHeight);
+
+  orbit.tx = 0; orbit.ty = 0; orbit.tz = 0;
+
+  const vfov = camera.fov * Math.PI / 180;
+  const hfov = 2 * Math.atan(Math.tan(vfov / 2) * aspect);
+  const halfW = size.x / 2, halfH = size.y / 2, halfD = size.z / 2;
+  const dW = halfW / Math.tan(hfov / 2);
+  const dH = halfH / Math.tan(vfov / 2);
+  let final = (Math.max(dW, dH) + halfD * 0.9) * 1.18;
+  if (!isFinite(final) || final <= 0) final = 4;
+  final = Math.max(0.3, final);
+  // The GLBs use different scene units; a fixed camera distance clipped large pages.
+  camera.far = Math.max(500, final * 3 + size.length());
+  camera.updateProjectionMatrix();
+
+  baseDist = final;
+  orbit.min = final * 0.35;
+  orbit.max = final * 2.6;
+  if (!userZoom) { orbit.dist = final; orbit.az = 0; orbit.el = HOME_EL; }
+  camReady = true;
+  applyCam();
+}
+
+function goHome() { returning = true; userZoom = false; }
+function stepHome(dt) {
+  let dAz = -orbit.az;
+  dAz = ((dAz + 180) % 360 + 360) % 360 - 180;
+  const k = 1 - Math.exp(-dt / 0.30);
+  orbit.az += dAz * k;
+  orbit.el += (HOME_EL - orbit.el) * k;
+  orbit.dist += (baseDist - orbit.dist) * k;
+  if (Math.abs(dAz) < 0.6 && Math.abs(orbit.el - HOME_EL) < 0.6 && Math.abs(orbit.dist - baseDist) < 0.03) {
+    orbit.az = 0; orbit.el = HOME_EL; orbit.dist = baseDist;
+    returning = false;
+  }
+  applyCam();
+}
+
+// 半透明材质收紧，避免叶片互相透视
+function solidify(obj) {
+  obj.traverse(n => {
+    if (!n.isMesh) return;
+    n.frustumCulled = false;
+    const mats = Array.isArray(n.material) ? n.material : [n.material];
+    mats.forEach(m => {
+      if (!m) return;
+      m.side = THREE.DoubleSide;
+      if (m.transparent) { m.alphaTest = 0.12; m.depthWrite = true; m.needsUpdate = true; }
+    });
+  });
+}
+
+/* ---------------- 手势 ---------------- */
+const IDLE_MS = 5000;
+let autoRot = true, lastInteract = performance.now();
+const pointers = new Map();
+let pinchPrev = 0;
+function markInteract() { lastInteract = performance.now(); autoRot = false; returning = false; }
+function onUI(e) {
+  const t = e.target;
+  if (!t || !t.closest) return false;
+  return !!t.closest("#hud, #info, #nav, #note, .pill, button");
+}
+function pinchDist() {
+  const v = [...pointers.values()];
+  if (v.length < 2) return 0;
+  return Math.hypot(v[0].x - v[1].x, v[0].y - v[1].y);
+}
+function onDown(e) {
+  if (onUI(e)) return;
+  pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  markInteract();
+  if (pointers.size === 2) pinchPrev = pinchDist();
+  if (e.cancelable) e.preventDefault();
+}
+function onMove(e) {
+  const p = pointers.get(e.pointerId);
+  if (!p) return;
+  const dx = e.clientX - p.x, dy = e.clientY - p.y;
+  p.x = e.clientX; p.y = e.clientY;
+  markInteract();
+  if (pointers.size >= 2) {
+    const d = pinchDist();
+    if (pinchPrev > 0 && d > 0 && Math.abs(d - pinchPrev) > 0.5) {
+      orbit.dist = clamp(orbit.dist * (pinchPrev / d), orbit.min, orbit.max);
+      pinchPrev = d; userZoom = true;
+      if (camReady) applyCam();
+    }
+  } else {
+    orbit.az -= dx * 0.35;
+    orbit.el = clamp(orbit.el + dy * 0.35, -6, 70);
+    if (camReady) applyCam();
+  }
+  if (e.cancelable) e.preventDefault();
+}
+function onUp(e) {
+  pointers.delete(e.pointerId);
+  if (pointers.size < 2) pinchPrev = 0;
+  lastInteract = performance.now();
+}
+document.addEventListener("pointerdown", onDown, { passive: false });
+document.addEventListener("pointermove", onMove, { passive: false });
+document.addEventListener("pointerup", onUp);
+document.addEventListener("pointercancel", onUp);
+document.addEventListener("wheel", (e) => {
+  if (onUI(e)) return;
+  e.preventDefault();
+  markInteract();
+  orbit.dist = clamp(orbit.dist * (1 + e.deltaY * 0.0015), orbit.min, orbit.max);
+  userZoom = true;
+  if (camReady) applyCam();
+}, { passive: false });
+
+/* ---------------- 每帧 ---------------- */
+let lastTick = performance.now();
+function animLoop(now) {
+  const dt = Math.min((now - lastTick) / 1000, 0.12);
+  lastTick = now;
+  if (mixer) mixer.update(dt);
+  if (life) life.update(dt, now / 1000);
+  if (!autoRot && now - lastInteract > IDLE_MS) { autoRot = true; goHome(); }
+  if (autoRot) {
+    if (returning) stepHome(dt);
+    turntable.rotation.y += 0.35 * dt;
+  }
+  renderer.render(scene, camera);
+  requestAnimationFrame(animLoop);
+}
+requestAnimationFrame(animLoop);
+
+window.addEventListener("resize", () => {
+  renderer.setSize(innerWidth, innerHeight);
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  setTimeout(fitCamera, 200);
+});
+window.addEventListener("orientationchange", () => setTimeout(() => { userZoom = false; fitCamera(); }, 300));
+
+/* ---------------- 音频 / 文案 ---------------- */
+function applyStrings() {
+  T = CONFIG.ui[lang] || CONFIG.ui.en;
+  subEl.textContent = T.viewerHint;
+  prev.textContent = T.prev;
+  next.textContent = T.next;
+  document.title = CONFIG.bookTitle + " · 3D";
+
+  const langbar = document.getElementById("langbar");
+  langbar.innerHTML = "";
+  CONFIG.languages.forEach(L => {
+    const b = document.createElement("button");
+    b.className = "pill" + (L.code === lang ? " on" : "");
+    b.textContent = L.label;
+    b.onclick = () => { localStorage.setItem("lang", L.code); location.href = "viewer.html?page=" + page + "&lang=" + L.code; };
+    langbar.appendChild(b);
+  });
+
+  const homeBtn = document.getElementById("homeBtn");
+  if (window.top !== window) {
+    homeBtn.style.display = "none";
+  } else {
+    homeBtn.style.display = "";
+    homeBtn.href = "ar.html?lang=" + lang;
+  }
+}
+
+document.addEventListener("visibilitychange", () => { if (document.hidden) audio.pause(); });
+window.addEventListener("pagehide", () => { audio.pause(); });
+
+/* ---------------- 加载 & 渲染 ---------------- */
+let slowTimer = null;
+function disposeCurrent() {
+  if (mixer) { mixer.stopAllAction(); mixer = null; }
+  if (life) {
+    if (life.points) {
+      life.points.parent && life.points.parent.remove(life.points);
+      life.points.geometry.dispose();
+      if (life.points.material) {
+        life.points.material.map && life.points.material.map.dispose();
+        life.points.material.dispose();
+      }
+    }
+    life = null;
+  }
+  if (currentObj) {
+    turntable.remove(currentObj);
+    currentObj.traverse(o => {
+      if (o.isMesh) {
+        o.geometry && o.geometry.dispose();
+        const mats = Array.isArray(o.material) ? o.material : [o.material];
+        mats.forEach(m => {
+          if (!m) return;
+          Object.values(m).forEach(v => { if (v && v.isTexture) v.dispose(); });
+          m.dispose && m.dispose();
+        });
+      }
+    });
+    currentObj = null;
+  }
+}
+
+function renderPage() {
+  const p = CONFIG.pages[page - 1];
+  const label = T.pageWord + " " + page + " / " + total;
+  titleEl.textContent = label;
+  subEl.textContent = p.content[lang === "bm" ? "ms" : lang === "dsn" ? "ds" : lang].title;
+
+  try {
+    if (window.parent && window.parent !== window) {
+      window.parent.postMessage({ type: "nr-page", label: label }, "*");
+    }
+  } catch (_) {}
+
+  noteEl.style.display = "block";
+  noteEl.innerHTML = T.loading;
+  camReady = false; userZoom = false;
+  autoRot = true;
+  turntable.rotation.y = 0;
+  disposeCurrent();
+
+  if (slowTimer) clearTimeout(slowTimer);
+  slowTimer = setTimeout(() => {
+    if (noteEl.style.display !== "none") {
+      noteEl.innerHTML = T.loading + "<br><span style='font-size:.85rem;color:var(--muted)'>" + T.loadingSlow + "</span>";
+    }
+  }, 6000);
+
+  loader.load(
+    p.model,
+    (gltf) => {
+      noteEl.style.display = "none";
+      const obj = gltf.scene;
+      prepareStoryModel(obj);
+      lighting.setPage(p.page);
+      // 以包围盒中心为转台圆心
+      const box = getStoryBounds(THREE, obj);
+      framedSize = box.getSize(new THREE.Vector3());
+      const ctr = box.getCenter(new THREE.Vector3());
+      obj.position.sub(ctr);
+      solidify(obj);
+      turntable.add(obj);
+      currentObj = obj;
+
+      const clips = gltf.animations || [];
+      if (clips.length && CONFIG.animClip >= 0) {
+        mixer = new THREE.AnimationMixer(obj);
+        if (!startStorySequence(THREE, mixer, clips, CONFIG.animSpeed || 1)) {
+          const clip = clips[Math.min(CONFIG.animClip, clips.length - 1)];
+          const act = mixer.clipAction(clip);
+          act.timeScale = CONFIG.animSpeed || 1;
+          act.play();
+        }
+      }
+
+      // 生命感层：树叶轻摆 + 呼吸 + 浮尘
+      const size = framedSize;
+      if (window.NRLife) {
+        life = window.NRLife.attach(THREE, obj, {
+          radius: Math.max(size.x, size.z) * 0.55,
+          height: size.y * 1.1,
+          count: 60,
+          animatedNames: window.NRLife.animatedNamesOf(clips)
+        });
+      }
+      fitCamera();
+    },
+    (ev) => {
+      if (ev && ev.total) {
+        const pct = Math.round(ev.loaded / ev.total * 100);
+        noteEl.innerHTML = T.loading + " " + pct + "%";
+      }
+    },
+    (err) => {
+      console.error("viewer load failed", err);
+      noteEl.style.display = "block";
+      noteEl.innerHTML = T.loadFail + "<br><button id='retry' class='pill' style='margin-top:12px'>" +
+                        T.retry + "</button>";
+      const r = document.getElementById("retry");
+      if (r) r.onclick = () => { noteEl.style.display = "none"; renderPage(); };
+    }
+  );
+
+  if (p.audio[lang]) {
+    audio.src = p.audio[lang];
+    audio.currentTime = 0;
+    if (!muted) audio.play().catch(() => {});
+  }
+  prev.disabled = page === 1;
+  next.disabled = page === total;
+}
+
+prev.onclick = () => { if (page > 1) { page--; renderPage(); } };
+next.onclick = () => { if (page < total) { page++; renderPage(); } };
+
+document.getElementById("soundBtn").onclick = () => {
+  muted = !muted;
+  audio.muted = muted;
+  document.getElementById("soundBtn").textContent = muted ? "🔇" : "🔊";
+  if (!muted && audio.paused && !audio.ended) audio.play().catch(() => {});
+};
+
+document.getElementById("viewReset").onclick = () => {
+  lastInteract = performance.now();
+  autoRot = true;
+  turntable.rotation.y = 0;
+  goHome();
+};
+
+applyStrings();
+renderPage();
+</script>
+</body>
+</html>
+
