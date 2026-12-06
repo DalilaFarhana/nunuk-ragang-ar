@@ -93,7 +93,6 @@
 import { setupStoryLighting, prepareStoryModel } from "./lighting.js";
 import { getStoryBounds } from "./model-bounds.js";
 import { startStorySequence } from "./story-sequence.js";
-import { createPage2Sequence } from "./page2-sequence.js?v=p2-preview1";
 const THREE = await import("three");
 const { GLTFLoader } = await import("three/addons/loaders/GLTFLoader.js");
 const { DRACOLoader } = await import("three/addons/loaders/DRACOLoader.js");
@@ -190,7 +189,10 @@ const loader = new GLTFLoader();
 loader.setDRACOLoader(dracoLoader);
 
 let currentObj = null, mixer = null, life = null, framedSize = null, page2Preview = null;
-const previewPage2Sequence = params.get("preview") === "p2-sequence";
+const createPage2Sequence = params.get('preview') === 'p2-sequence'
+  ? await import('./page2-sequence.js?v=p2-preview1').then(m => m.createPage2Sequence).catch(() => null)
+  : null;
+const previewPage2Sequence = typeof createPage2Sequence === 'function';
 let previewPlaying = true, previewPanel, previewRange, previewClock, previewPlay;
 function showPage2PreviewControls(sequence) {
   if (!previewPanel) {
