@@ -113,6 +113,8 @@ const CONFIG = {
     {
       page: 3,
       model: "assets/models/P3.glb",
+      arModel: "assets/models/P3-v2.glb",
+      arBaked: true,
       scale: 0.5,
       position: [0, 0, 0.1],
 
@@ -159,6 +161,8 @@ const CONFIG = {
     {
       page: 5,
       model: "assets/models/P5.glb",
+      arModel: "assets/models/P5-v2.glb",
+      arBaked: true,
       scale: 0.5,
       position: [0, 0, 0.1],
 
@@ -182,6 +186,8 @@ const CONFIG = {
     {
       page: 6,
       model: "assets/models/P6.glb",
+      arModel: "assets/models/P6-v2.glb",
+      arBaked: true,
       scale: 0.5,
       position: [0, 0, 0.1],
 

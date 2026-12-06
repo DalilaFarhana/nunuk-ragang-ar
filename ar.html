@@ -265,7 +265,7 @@
 <div id="dbg"></div>
 <audio id="narration" preload="none"></audio>
 
-<script src="config.js?v=p2-blender1"></script>
+<script src="config.js?v=p356-blender1"></script>
 <script src="life.js?v=life1"></script>
 
 <script type="importmap">
@@ -597,7 +597,9 @@ function loadPageModel(pageNo) {
         label.textContent = T.loading + " " + (loaded / 1048576).toFixed(1) + " MB";
       }
     };
-    const buf = pageNo === 3 ? await takePage3Bytes(onProgress) : await fetchModel(arModelPath(pageData), onProgress, controller.signal);
+    const buf = pageNo === 3 && !pageData.arModel
+      ? await takePage3Bytes(onProgress)
+      : await fetchModel(arModelPath(pageData), onProgress, controller.signal);
     if (controller.signal.aborted) throw abortedModel();
 
     const gltf = await new Promise((resolve, reject) => {
@@ -623,7 +625,7 @@ function loadPageModel(pageNo) {
     prepareStoryModel(model);
     // Page 3's exported character bounds are in the bind pose, far from the
     // animated meshes. Three.js r132 can incorrectly cull them as the page turns.
-    if (pageNo === 3) model.traverse(node => {
+    if (pageNo === 3 || pageData.arBaked) model.traverse(node => {
       if (node.isSkinnedMesh) node.frustumCulled = false;
     });
     const localBounds = normalizeModel(model, pageData);
@@ -636,7 +638,7 @@ function loadPageModel(pageNo) {
 
     const mixer = new THREE.AnimationMixer(model);
     const exportedClips = gltf.animations || [];
-    const clips = pageNo === 3 ? selectPage3Clips(exportedClips) : exportedClips;
+    const clips = pageNo === 3 && !pageData.arBaked ? selectPage3Clips(exportedClips) : exportedClips;
     const speed = CONFIG.animSpeed || 1;
     clips.forEach(c => {
       const a = mixer.clipAction(c);
@@ -748,7 +750,7 @@ async function takePage3Bytes(onProgress) {
 }
 
 function prewarmPage3() {
-  if (lowMemoryAR) return;
+  if (lowMemoryAR || CONFIG.pages[2]?.arModel) return;
   const connection = navigator.connection;
   if (connection?.saveData || connection?.effectiveType !== "4g" || (connection.downlink || 0) < 10) return;
   if (!arReady || document.hidden || activePage || cache.has(3) || pendingLoads.has(3)) return;
@@ -776,15 +778,15 @@ function showItem(pageNo, restartScene = false) {
   item.wrapper.visible = true;
   lighting.setPage(pageNo);
   if (CONFIG.animClip < 0) return;
-  if (pageNo === 2 && item.clips.length === 1) {
-    if (!item.page2BakedAction) {
+  if ((pageNo === 2 || CONFIG.pages[pageNo - 1]?.arBaked) && item.clips.length === 1) {
+    if (!item.bakedStoryAction) {
       const action = item.mixer.clipAction(item.clips[0]).setLoop(THREE.LoopOnce, 1);
       action.setEffectiveTimeScale(1);
       action.clampWhenFinished = true;
-      item.page2BakedAction = action;
+      item.bakedStoryAction = action;
       restartScene = true;
     }
-    if (restartScene) { item.page2BakedAction.reset().play(); item.mixer.update(0); }
+    if (restartScene) { item.bakedStoryAction.reset().play(); item.mixer.update(0); }
     return;
   }
   if (item.storySequence === undefined) {
@@ -1137,7 +1139,10 @@ async function startAR() {
 
         cache.forEach(it => {
           if (!it.wrapper.visible) return;
-          if (it.mixer) it.mixer.update(dt);
+          // Start the authored timeline only after its first visible frame.
+          // A slow upload or a stalled tab must not skip the opening action.
+          const elapsed = it.bakedStoryAction ? (captionPage === shownPage ? Math.min(dt, 0.12) : 0) : dt;
+          if (it.mixer) it.mixer.update(elapsed);
           if (it.life) it.life.update(dt, el);
         });
         renderer.render(scene, camera);
@@ -1268,7 +1273,7 @@ $("playBtn").onclick = () => {
 };
 $("replayBtn").onclick = () => {
   if (!activePage || captionPage !== activePage) return;
-  if (activePage === 2) cache.get(2)?.page2BakedAction?.reset().play();
+  cache.get(activePage)?.bakedStoryAction?.reset().play();
   playNarration(activePage);
 };
 $("resetBtn").onclick = () => { const item = currentPivot(); az = 0; elv = 0; zoom = 1; applyPivot(item); };
