@@ -93,12 +93,14 @@
 import { setupStoryLighting, prepareStoryModel } from "./lighting.js";
 import { getStoryBounds } from "./model-bounds.js";
 import { startStorySequence } from "./story-sequence.js";
+import { preferMobileStory, mobileStoryPath, fetchMobileStory } from "./mobile-story.js";
 const THREE = await import("three");
 const { GLTFLoader } = await import("three/addons/loaders/GLTFLoader.js");
 const { DRACOLoader } = await import("three/addons/loaders/DRACOLoader.js");
 
 const params = new URLSearchParams(location.search);
 const total = CONFIG.pages.length;
+const useMobileStory = preferMobileStory(params);
 let page = parseInt(params.get("page") || "1", 10);
 if (!(page >= 1 && page <= total)) page = 1;
 let lang = params.get("lang") || localStorage.getItem("lang") || "en";
@@ -593,18 +595,27 @@ function renderPage() {
       if (r) r.onclick = () => { noteEl.style.display = "none"; renderPage(); };
   }
   const url = new URL(modelPath,location.href);
-  fetch(url,{signal:controller.signal}).then(async response => {
+  const reportBytes = (read,totalBytes) => {
+    if (revision === loadRevision && totalBytes > 0) noteEl.textContent = T.loading + ' ' + Math.min(100,Math.round(read / totalBytes * 100)) + '%';
+  };
+  const getOriginal = () => fetch(url,{signal:controller.signal}).then(async response => {
     if (!response.ok) throw new Error('HTTP '+response.status);
     const totalBytes = Number(response.headers.get('Content-Length'));
     if (!totalBytes || !response.body) return response.arrayBuffer();
     let read = 0;
     const progress = new TransformStream({ transform(chunk,stream) {
       read += chunk.byteLength;
-      if (revision === loadRevision) noteEl.textContent = T.loading + ' ' + Math.min(100,Math.round(read / totalBytes * 100)) + '%';
+      reportBytes(read,totalBytes);
       stream.enqueue(chunk);
     }});
     return new Response(response.body.pipeThrough(progress)).arrayBuffer();
-  }).then(buffer => {
+  });
+  const mobile = useMobileStory && !(page === 2 && previewPage2Sequence) && mobileStoryPath(modelPath);
+  const download = mobile ? fetchMobileStory(mobile,controller.signal,reportBytes).catch(error => {
+    if (error.status !== 404 || controller.signal.aborted) throw error;
+    return getOriginal();
+  }) : getOriginal();
+  download.then(buffer => {
     if (revision !== loadRevision || controller.signal.aborted) return;
     const parsing = viewerDecodeTail.then(() => {
       if (revision !== loadRevision || controller.signal.aborted) return;

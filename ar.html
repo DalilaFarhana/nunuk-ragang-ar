@@ -282,6 +282,7 @@
 import { setupStoryLighting, prepareStoryModel } from "./lighting.js";
 import { getStoryBounds } from "./model-bounds.js";
 import { startStorySequence } from "./story-sequence.js";
+import { preferMobileStory, mobileStoryPath, fetchMobileStory } from "./mobile-story.js";
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
 let lang = params.get("lang") || localStorage.getItem("lang") || "en";
@@ -466,6 +467,7 @@ const lowMemoryAR = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
   (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1) || params.get("lowmem") === "1";
 const constrainedScan = lowMemoryAR || /Android/.test(navigator.userAgent) || (navigator.deviceMemory || Infinity) <= 4;
 const USE_LRU = constrainedScan ? 1 : 2;
+const useMobileStory = preferMobileStory(params);
 const heavyStoryPages = new Set([1,6,10,11]);
 let scanDecodeTail = Promise.resolve();
 
@@ -606,9 +608,16 @@ function loadPageModel(pageNo) {
         label.textContent = T.loading + " " + (loaded / 1048576).toFixed(1) + " MB";
       }
     };
-    const buf = pageNo === 3 && !pageData.arModel
-      ? await takePage3Bytes(onProgress)
-      : await fetchModel(arModelPath(pageData), onProgress, controller.signal);
+    const original = arModelPath(pageData);
+    const mobile = useMobileStory && mobileStoryPath(original);
+    const buf = mobile
+      ? await fetchMobileStory(mobile, controller.signal, onProgress).catch(error => {
+          if (error.status !== 404 || controller.signal.aborted) throw error;
+          return fetchModel(original, onProgress, controller.signal);
+        })
+      : pageNo === 3 && !pageData.arModel
+        ? await takePage3Bytes(onProgress)
+        : await fetchModel(original, onProgress, controller.signal);
     if (controller.signal.aborted) throw abortedModel();
 
     const parseJob = scanDecodeTail.then(() => {
@@ -769,7 +778,7 @@ async function takePage3Bytes(onProgress) {
 }
 
 function prewarmPage3() {
-  if (lowMemoryAR || CONFIG.pages[2]?.arModel) return;
+  if (useMobileStory || lowMemoryAR || CONFIG.pages[2]?.arModel) return;
   const connection = navigator.connection;
   if (connection?.saveData || connection?.effectiveType !== "4g" || (connection.downlink || 0) < 10) return;
   if (!arReady || document.hidden || activePage || cache.has(3) || pendingLoads.has(3)) return;
