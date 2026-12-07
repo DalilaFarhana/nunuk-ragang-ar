@@ -651,7 +651,7 @@ function loadPageModel(pageNo) {
     prepareStoryModel(model);
     // Page 3's exported character bounds are in the bind pose, far from the
     // animated meshes. Three.js r132 can incorrectly cull them as the page turns.
-    if (pageNo === 3 || pageData.arBaked) model.traverse(node => {
+    if (pageNo === 1 || pageNo === 3 || pageNo === 7 || pageData.arBaked) model.traverse(node => {
       if (node.isSkinnedMesh) node.frustumCulled = false;
     });
     const localBounds = normalizeModel(model, pageData);
@@ -830,12 +830,18 @@ function showItem(pageNo, restartScene = false) {
 // ---------- 识别 ----------
 let hideTimer = 0, wasHidden = true, scanRevision = 0;
 const LOST_GRACE_MS = 1700;
+const TRACKING_HOLD_PAGES = new Set([1,7]);
+const TRACKING_HOLD_MS = 2600;
 const anchors = [];
 
 function updateAnchorPoses() {
-  for (const anchor of anchors) {
+  for (let i = 0; i < anchors.length; i++) {
+    const anchor = anchors[i];
     if (!anchor.group.visible) continue;
-    anchor.presentation.matrix.copy(anchor.group.matrix);
+    const matrix = anchor.group.matrix;
+    if (TRACKING_HOLD_PAGES.has(CONFIG.targetMap[i]) &&
+        (!matrix.elements.every(Number.isFinite) || Math.abs(matrix.determinant()) < 1e-10)) continue;
+    anchor.presentation.matrix.copy(matrix);
     anchor.presentation.matrixWorldNeedsUpdate = true;
     anchor.presentation.visible = true;
   }
@@ -940,7 +946,7 @@ function onLost(ai) {
     setScanHint(true);
     setViewfinder(true);
     setStoryHUD(null);
-  }, LOST_GRACE_MS);
+  }, TRACKING_HOLD_PAGES.has(pageNo) ? TRACKING_HOLD_MS : LOST_GRACE_MS);
 }
 
 // ---------- 相机画面尺寸修正 ----------

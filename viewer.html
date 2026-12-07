@@ -160,8 +160,11 @@ function setupActions(p) {
 // ---------- three 场景 ----------
 const canvas = document.getElementById("scene");
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
-renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
-renderer.setSize(canvas.clientWidth,canvas.clientHeight,false);
+function sizeViewer() {
+  renderer.setPixelRatio(Math.min(devicePixelRatio || 1,useMobileStory && page === 1 ? 1.25 : 2));
+  renderer.setSize(canvas.clientWidth,canvas.clientHeight,false);
+}
+sizeViewer();
 const scene = new THREE.Scene();
 const lighting = setupStoryLighting(THREE, renderer, scene);
 const camera = new THREE.PerspectiveCamera(50, canvas.clientWidth / Math.max(1,canvas.clientHeight), 0.01, 500);
@@ -257,6 +260,7 @@ function applyCam() {
     orbit.tz + orbit.dist * Math.cos(az) * Math.cos(el)
   );
   camera.lookAt(orbit.tx, orbit.ty, orbit.tz);
+  needsSceneDraw = true;
 }
 
 function fitCamera() {
@@ -316,7 +320,7 @@ function solidify(obj) {
 }
 
 /* ---------------- 手势 ---------------- */
-const IDLE_MS = 5000;
+let needsSceneDraw = true;
 const pointers = new Map();
 let pinchPrev = 0;
 function markInteract() { returning = false; }
@@ -382,6 +386,7 @@ function animLoop(now) {
   const timed = playing || (finished && storyTime < audio.currentTime);
   const elapsed = timed ? (audio.getAttribute('src') ? Math.max(0,audio.currentTime - storyTime) : dt) : 0;
   if (elapsed > 0) {
+    needsSceneDraw = true;
     storyTime += elapsed;
     if (!page2Preview) mixer?.update(elapsed);
     life?.update(elapsed, storyTime);
@@ -396,7 +401,10 @@ function animLoop(now) {
     previewPlay.textContent = previewPlaying ? 'Jeda babak' : 'Mainkan babak';
   }
   if (returning) stepHome(dt);
-  renderer.render(scene, camera);
+  if (!(useMobileStory && page === 1) || needsSceneDraw || page2Preview) {
+    needsSceneDraw = false;
+    renderer.render(scene, camera);
+  }
   if (currentObj && !presented && drewModel && !renderer.getContext().isContextLost()) {
     presented = true;
     const revision = loadRevision;
@@ -412,7 +420,8 @@ function animLoop(now) {
 requestAnimationFrame(animLoop);
 
 window.addEventListener("resize", () => {
-  renderer.setSize(canvas.clientWidth,canvas.clientHeight,false);
+  sizeViewer();
+  needsSceneDraw = true;
   camera.aspect = canvas.clientWidth / Math.max(1,canvas.clientHeight);
   camera.updateProjectionMatrix();
   setTimeout(fitCamera, 200);
@@ -512,6 +521,8 @@ function renderPage() {
   storyTime = 0;
   pausePlayback();
   const p = CONFIG.pages[page - 1];
+  sizeViewer();
+  needsSceneDraw = true;
   const modelPath = page === 2 && previewPage2Sequence ? p.model : p.arModel || p.model;
   if (p.audio[lang]) audio.src = p.audio[lang];
   else audio.removeAttribute('src');
@@ -655,6 +666,7 @@ playBtn.onclick = async () => {
     storyTime = 0;
     if (audio.getAttribute('src')) audio.currentTime = 0;
     setupActions(CONFIG.pages[page-1]);
+    needsSceneDraw = true;
     finished = false;
   }
   playing = true;
