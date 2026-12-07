@@ -117,6 +117,7 @@ const playLabel = document.getElementById('playLabel');
 const playerText = () => lang === 'bm' ? ['Main', 'Jeda', 'Main semula', 'Audio gagal dimuatkan. Cuba lagi.'] : ['Play', 'Pause', 'Replay', 'Audio could not load. Try again.'];
 let playing = false, ready = false, finished = false, presented = false, drewModel = false, storyTime = 0;
 let loadRevision = 0, transfer = null, activeClips = [], pendingPlayback = 0;
+let viewerDecodeTail = Promise.resolve();
 function paintPlayback() {
   const label = playerText()[playing ? 1 : finished ? 2 : 0];
   playBtn.disabled = !ready || !!page2Preview;
@@ -187,6 +188,33 @@ const dracoLoader = new DRACOLoader();
 dracoLoader.setDecoderPath("./libs/three.js-r132/examples/js/libs/draco/gltf/");
 const loader = new GLTFLoader();
 loader.setDRACOLoader(dracoLoader);
+if (/iPhone|iPad|iPod|Android/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)) {
+  dracoLoader.setWorkerLimit(2);
+  loader.register(parser => {
+    const textures = parser.textureLoader;
+    const load = textures.load.bind(textures);
+    const jobs = [];
+    let active = 0;
+    function drain() {
+      while (active < 4 && jobs.length) { active++; jobs.shift()(); }
+    }
+    textures.load = (url, success, progress, failure) => {
+      jobs.push(() => {
+        let settled = false;
+        function finish(fn,value) {
+          if (settled) return;
+          settled = true;
+          try { fn?.(value); }
+          finally { active--; drain(); }
+        }
+        try { load(url,v => finish(success,v),progress,e => finish(failure,e)); }
+        catch (e) { finish(failure,e); }
+      });
+      drain();
+    };
+    return {name:'NR_VIEWER_TEXTURE_QUEUE'};
+  });
+}
 
 let currentObj = null, mixer = null, life = null, framedSize = null, page2Preview = null;
 const createPage2Sequence = params.get('preview') === 'p2-sequence'
@@ -577,8 +605,17 @@ function renderPage() {
     }});
     return new Response(response.body.pipeThrough(progress)).arrayBuffer();
   }).then(buffer => {
-    if (revision !== loadRevision) return;
-    loader.parse(buffer,new URL('.',url).href,loaded,failed);
+    if (revision !== loadRevision || controller.signal.aborted) return;
+    const parsing = viewerDecodeTail.then(() => {
+      if (revision !== loadRevision || controller.signal.aborted) return;
+      return new Promise((resolve,reject) => {
+        loader.parse(buffer,new URL('.',url).href,gltf => {
+          try { loaded(gltf); resolve(); } catch (err) { reject(err); }
+        },reject);
+      });
+    });
+    viewerDecodeTail = parsing.catch(() => {});
+    return parsing;
   }).catch(failed);
   prev.disabled = page === 1;
   next.disabled = page === total;

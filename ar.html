@@ -464,7 +464,10 @@ const modelTransfers = new Map();
 let shownPage = 0;
 const lowMemoryAR = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
   (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1) || params.get("lowmem") === "1";
-const USE_LRU = lowMemoryAR ? 1 : 2;
+const constrainedScan = lowMemoryAR || /Android/.test(navigator.userAgent) || (navigator.deviceMemory || Infinity) <= 4;
+const USE_LRU = constrainedScan ? 1 : 2;
+const heavyStoryPages = new Set([1,6,10,11]);
+let scanDecodeTail = Promise.resolve();
 
 // 手势：绕模型旋转 + 捏合缩放
 let az = 0, elv = 0, zoom = 1, lastTouch = 0;
@@ -542,7 +545,7 @@ function normalizeModel(model, pageData) {
 function disposeItem(item) {
   if (!item) return;
   try {
-    if (item.mixer) item.mixer.stopAllAction();
+    if (item.mixer) { item.mixer.stopAllAction(); item.mixer.uncacheRoot(item.model); }
     if (item.life && item.life.points) {
       item.life.points.geometry.dispose();
       if (item.life.points.material) {
@@ -552,17 +555,23 @@ function disposeItem(item) {
       item.life = null;
     }
     item.wrapper.parent && item.wrapper.parent.remove(item.wrapper);
+    const resources = new Set(), images = new Set();
     item.model.traverse(o => {
-      if (o.isMesh) {
-        o.geometry && o.geometry.dispose();
-        const mats = Array.isArray(o.material) ? o.material : [o.material];
-        mats.forEach(m => {
-          if (!m) return;
-          Object.values(m).forEach(v => { if (v && v.isTexture) v.dispose(); });
-          m.dispose && m.dispose();
-        });
+      if (!o.isMesh) return;
+      if (o.geometry) resources.add(o.geometry);
+      if (o.skeleton) resources.add(o.skeleton);
+      for (const m of (Array.isArray(o.material) ? o.material : [o.material])) {
+        if (!m) continue;
+        resources.add(m);
+        for (const value of Object.values(m)) if (value?.isTexture) {
+          resources.add(value);
+          if (typeof value.image?.close === 'function') images.add(value.image);
+        }
       }
     });
+    for (const resource of resources) resource.dispose?.();
+    for (const image of images) image.close();
+    renderer?.renderLists?.dispose();
   } catch (e) { console.warn("dispose", e); }
 }
 
@@ -602,7 +611,9 @@ function loadPageModel(pageNo) {
       : await fetchModel(arModelPath(pageData), onProgress, controller.signal);
     if (controller.signal.aborted) throw abortedModel();
 
-    const gltf = await new Promise((resolve, reject) => {
+    const parseJob = scanDecodeTail.then(() => {
+      if (controller.signal.aborted) throw abortedModel();
+      return new Promise((resolve, reject) => {
       let done = false;
       const timer = setTimeout(() => {
         if (done) return;
@@ -610,12 +621,18 @@ function loadPageModel(pageNo) {
         reject(new Error("MODEL_TIMEOUT"));
       }, 90000);
       try {
-        getLoader().parse(buf, "", (g) => { if (!done) { done = true; clearTimeout(timer); resolve(g); } },
+        getLoader().parse(buf, "", (g) => {
+          if (done) { disposeItem({model:g.scene,wrapper:new THREE.Group()}); return; }
+          done = true; clearTimeout(timer); resolve(g);
+        },
           (e) => { if (!done) { done = true; clearTimeout(timer); reject(e); } });
       } catch (e) {
         if (!done) { done = true; clearTimeout(timer); reject(e); }
       }
+      });
     });
+    scanDecodeTail = parseJob.then(() => {}, () => {});
+    const gltf = await parseJob;
 
     const model = gltf.scene;
     if (controller.signal.aborted) {
@@ -693,12 +710,14 @@ function fetchModel(url, onProgress, signal) {
     const x = new XMLHttpRequest();
     x.open("GET", url, true);
     x.responseType = "arraybuffer";
+    x.timeout = 90000;
     const abort = () => x.abort();
     const finish = (fn, value) => { signal?.removeEventListener("abort", abort); fn(value); };
     signal?.addEventListener("abort", abort, { once: true });
     x.onprogress = (e) => onProgress(e.loaded, e.lengthComputable ? e.total : 0);
     x.onload = () => x.status >= 200 && x.status < 300 ? finish(resolve, x.response) : finish(reject, new Error("HTTP_" + x.status));
     x.onerror = () => finish(reject, new Error("MODEL_NETWORK"));
+    x.ontimeout = () => finish(reject, new Error("MODEL_TIMEOUT"));
     x.onabort = () => finish(reject, abortedModel());
     x.send();
   });
@@ -841,7 +860,7 @@ async function onFound(ai) {
   let item = cache.get(pageNo);
   if (!item) {
     // Release previous GPU resources before loading another large model on iOS.
-    if (lowMemoryAR || pageNo === 12) for (const [otherPage, previous] of cache) {
+    if (constrainedScan || heavyStoryPages.has(pageNo) || heavyStoryPages.has(shownPage)) for (const [otherPage, previous] of cache) {
       disposeItem(previous);
       cache.delete(otherPage);
     }
@@ -903,6 +922,7 @@ function onLost(ai) {
     if (activePage !== pageNo || scanRevision !== revision) return;
     activePage = null;
     ++scanRevision;
+    prioritiseModel(null);
     showBadge(null);
     setModelLoading(false);
     cache.forEach(it => { it.wrapper.visible = false; });
