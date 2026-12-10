@@ -282,6 +282,7 @@
 import { setupStoryLighting, prepareStoryModel } from "./lighting.js";
 import { getStoryBounds } from "./model-bounds.js";
 import { startStorySequence } from "./story-sequence.js";
+import { page11StoryClip } from "./page11-story.js";
 import { preferMobileStory, mobileStoryPath, fetchMobileStory } from "./mobile-story.js";
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
@@ -650,10 +651,11 @@ function loadPageModel(pageNo) {
       disposeItem({ model, wrapper: new THREE.Group() });
       throw abortedModel();
     }
+    if (pageNo === 11 && gltf.animations.length === 1) gltf.animations[0] = page11StoryClip(THREE, model, gltf.animations[0]);
     prepareStoryModel(model);
     // Page 3's exported character bounds are in the bind pose, far from the
     // animated meshes. Three.js r132 can incorrectly cull them as the page turns.
-    if (pageNo === 1 || pageNo === 3 || pageNo === 7 || pageData.arBaked) model.traverse(node => {
+    if (pageNo === 1 || pageNo === 3 || pageNo === 7 || pageNo === 11 || pageData.arBaked) model.traverse(node => {
       if (node.isSkinnedMesh) node.frustumCulled = false;
     });
     const localBounds = normalizeModel(model, pageData);
@@ -808,7 +810,7 @@ function showItem(pageNo, restartScene = false) {
   item.wrapper.visible = true;
   lighting.setPage(pageNo);
   if (CONFIG.animClip < 0) return;
-  if ((pageNo === 2 || CONFIG.pages[pageNo - 1]?.arBaked) && item.clips.length === 1) {
+  if ((pageNo === 2 || pageNo === 11 || CONFIG.pages[pageNo - 1]?.arBaked) && item.clips.length === 1) {
     if (!item.bakedStoryAction) {
       const action = item.mixer.clipAction(item.clips[0]).setLoop(THREE.LoopOnce, 1);
       action.setEffectiveTimeScale(1);

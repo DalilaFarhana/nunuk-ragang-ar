@@ -104,6 +104,7 @@
 import { setupStoryLighting, prepareStoryModel } from "./lighting.js";
 import { getStoryBounds } from "./model-bounds.js";
 import { startStorySequence } from "./story-sequence.js";
+import { page11StoryClip } from "./page11-story.js";
 import { preferMobileStory, mobileStoryPath, fetchMobileStory } from "./mobile-story.js";
 const THREE = await import("three");
 const { GLTFLoader } = await import("three/addons/loaders/GLTFLoader.js");
@@ -225,7 +226,7 @@ function setupActions(p) {
   if (mixer) { mixer.stopAllAction(); mixer.uncacheRoot(currentObj); }
   mixer = new THREE.AnimationMixer(currentObj);
   const speed = CONFIG.animSpeed || 1;
-  if ((p.page === 2 || p.arBaked) && activeClips.length === 1) {
+  if ((p.page === 2 || p.page === 11 || p.arBaked) && activeClips.length === 1) {
     const action = mixer.clipAction(activeClips[0]).setLoop(THREE.LoopOnce,1);
     action.setEffectiveTimeScale(1);
     action.clampWhenFinished = true;
@@ -663,8 +664,9 @@ function renderPage() {
       if (revision !== loadRevision) { disposeModel(gltf.scene); return; }
       clearTimeout(slowTimer);
       const obj = gltf.scene;
+      if (page === 11 && gltf.animations.length === 1) gltf.animations[0] = page11StoryClip(THREE, obj, gltf.animations[0]);
       prepareStoryModel(obj);
-      if (page === 3 || p.arBaked) obj.traverse(n => { if (n.isSkinnedMesh) n.frustumCulled = false; });
+      if (page === 3 || page === 11 || p.arBaked) obj.traverse(n => { if (n.isSkinnedMesh) n.frustumCulled = false; });
       lighting.setPage(p.page);
       // 以包围盒中心为转台圆心
       const box = getStoryBounds(THREE, obj);
