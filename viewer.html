@@ -7,11 +7,15 @@
 <style>
   :root{--gold:#e9b548;--gold2:#f6cf76;--orange:#ee9a35;--orange2:#e5842a;--cream:#f4ecdc;--muted:#a9c0a4;}
   html,body{margin:0;height:100%;overflow:hidden;font-family:system-ui,sans-serif;color:var(--cream);font-size:18px;
-            overscroll-behavior:none;touch-action:none;-webkit-user-select:none;user-select:none;background:radial-gradient(circle at 50% 42%,#4c3722 0%,#2c2117 34%,#151210 64%,#0a0908 100%)}
-  #scene{position:fixed;inset:0;z-index:0;display:block;width:100%;height:100%;touch-action:none}
-  #bg-art{position:fixed;inset:-12%;z-index:-2;background:url('assets/pages/cover.jpg') center/cover no-repeat;
-          filter:blur(30px) saturate(1.15);opacity:.22;transform:scale(1.12)}
-  #bg{position:fixed;inset:0;z-index:-1;background:radial-gradient(circle at 50% 42%,rgba(140,100,54,.80) 0%,rgba(86,62,36,.58) 36%,rgba(30,23,16,.88) 62%,rgba(12,10,8,.97) 100%)}
+            overscroll-behavior:none;touch-action:none;-webkit-user-select:none;user-select:none;background:transparent}
+  #cameraFeed{position:fixed;inset:0;z-index:0;width:100%;height:100%;object-fit:cover;pointer-events:none}
+  #scene{position:fixed;inset:0;z-index:1;display:block;width:100%;height:100%;touch-action:none;background:transparent}
+  #cameraTools{position:fixed;top:calc(76px + env(safe-area-inset-top));right:max(12px,env(safe-area-inset-right));z-index:6;
+        display:flex;align-items:flex-end;flex-direction:column;gap:6px;pointer-events:none}
+  #cameraBtn{display:grid;place-items:center;width:44px;height:44px;padding:0;pointer-events:auto}
+  #cameraBtn svg{width:21px;height:21px}
+  #cameraBtn[aria-pressed="true"]{color:var(--gold2);border-color:var(--gold2)}
+  #cameraStatus:not(:empty){max-width:min(260px,75vw);padding:8px 12px;border-radius:12px;background:rgba(17,14,10,.88);font-size:.8rem}
   #hud{position:fixed;left:0;right:0;top:0;padding:14px;display:flex;justify-content:space-between;
        align-items:center;z-index:5;gap:8px}
   .pill{color:var(--cream);background:rgba(22,18,13,.72);padding:11px 16px;border-radius:999px;font-size:1rem;
@@ -24,8 +28,8 @@
   #langbar button.on{opacity:1;background:linear-gradient(135deg,var(--gold),var(--orange2));color:#2a1a05;font-weight:800;border-color:transparent}
   #info{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);z-index:5;text-align:center;
         width:100%;padding:0 16px}
-  #scrim{position:fixed;left:0;right:0;bottom:0;height:38vh;z-index:4;pointer-events:none;
-        background:linear-gradient(180deg,rgba(18,14,10,0),rgba(14,11,8,.72) 55%,rgba(8,7,5,.94))}
+  #infoCard{width:fit-content;max-width:100%;margin:auto;padding:10px 14px;border-radius:18px;
+        background:rgba(17,14,10,.85);backdrop-filter:blur(6px)}
   #title{font-family:Georgia,serif;font-size:1.4rem;font-weight:800;margin-bottom:4px;color:var(--cream)}
   #sub{font-size:.95rem;color:var(--muted)}
   #nav{display:flex;gap:10px;justify-content:center;margin-top:12px}
@@ -33,7 +37,8 @@
               font-size:1rem;font-weight:600;font-family:inherit;cursor:pointer}
   #nav button:disabled{opacity:.3}
   #note{position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);text-align:center;
-        font-size:1.05rem;line-height:1.8;color:var(--muted);display:none;z-index:5;padding:0 24px}
+        font-size:1.05rem;line-height:1.8;color:var(--cream);display:none;z-index:5;padding:8px 16px;
+        border-radius:14px;background:rgba(17,14,10,.85)}
   @media (max-width:430px){
     #hud{padding:12px 10px;gap:6px}
     .pill{padding:10px 13px;font-size:.95rem}
@@ -51,8 +56,7 @@
 </style>
 </head>
 <body>
-  <div id="bg-art"></div>
-  <div id="bg"></div>
+  <video id="cameraFeed" autoplay muted playsinline hidden aria-hidden="true"></video>
   <canvas id="scene"></canvas>
   <div id="hud">
     <a class="pill" id="homeBtn" href="ar.html" aria-label="back" style="display:none">
@@ -63,18 +67,25 @@
     <button class="pill" id="soundBtn">🔊</button>
   </div>
 
+  <div id="cameraTools">
+    <button class="pill" id="cameraBtn" type="button" aria-label="Turn on camera background" aria-pressed="false">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h4l2-2h4l2 2h4a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2z"/><circle cx="12" cy="13" r="3"/></svg>
+    </button>
+    <div id="cameraStatus" role="status"></div>
+  </div>
   <div id="note"></div>
-  <div id="scrim"></div>
 
   <div id="info">
-    <div id="title">Page</div>
-    <div id="sub"></div>
+    <div id="infoCard">
+      <div id="title">Page</div>
+      <div id="sub"></div>
+      <div id="playLabel" aria-live="polite"></div>
+    </div>
     <div id="nav">
       <button id="prev">‹</button>
       <button id="playBtn" disabled>▶</button>
       <button id="next">›</button>
     </div>
-    <div id="playLabel" aria-live="polite"></div>
   </div>
 
   <audio id="narration" preload="auto"></audio>
@@ -106,6 +117,74 @@ if (!(page >= 1 && page <= total)) page = 1;
 let lang = params.get("lang") || localStorage.getItem("lang") || "en";
 if (!CONFIG.languages.some(l => l.code === lang)) lang = CONFIG.languages[0].code;
 let T = CONFIG.ui[lang] || CONFIG.ui.en;
+
+// Live rear-camera background by default; no book tracking in this viewer.
+const cameraFeed = document.getElementById('cameraFeed');
+const cameraBtn = document.getElementById('cameraBtn');
+const cameraStatus = document.getElementById('cameraStatus');
+const cameraText = ({
+  bm: ['Hidupkan latar kamera', 'Matikan latar kamera', 'Kamera tidak tersedia. Semak kebenaran kamera atau buka laman melalui HTTPS.'],
+  dsn: ['Buka kamera', 'Pataso kamera', 'Au milo kamera. Izin no kamera, om buka laman do HTTPS.'],
+  en: ['Turn on camera background', 'Turn off camera background', 'Camera unavailable. Check camera permission or open the site over HTTPS.']
+})[lang];
+let backgroundStream = null, cameraRevision = 0;
+function setCameraButton(active) {
+  cameraBtn.setAttribute('aria-pressed', String(active));
+  cameraBtn.setAttribute('aria-label', cameraText[active ? 1 : 0]);
+  cameraBtn.title = cameraText[active ? 1 : 0];
+}
+function stopBackgroundCamera() {
+  ++cameraRevision;
+  backgroundStream?.getTracks().forEach(track => track.stop());
+  backgroundStream = null;
+  cameraFeed.pause();
+  cameraFeed.srcObject = null;
+  cameraFeed.hidden = true;
+  cameraBtn.disabled = false;
+  setCameraButton(false);
+}
+setCameraButton(false);
+async function startBackgroundCamera() {
+  if (cameraBtn.disabled || backgroundStream) return;
+  cameraStatus.textContent = '';
+  const revision = ++cameraRevision;
+  cameraBtn.disabled = true;
+  try {
+    if (!navigator.mediaDevices?.getUserMedia) throw new Error('Camera unavailable');
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' } } });
+    if (revision !== cameraRevision) { stream.getTracks().forEach(track => track.stop()); return; }
+    backgroundStream = stream;
+    stream.getVideoTracks().forEach(track => track.addEventListener('ended', () => {
+      if (backgroundStream !== stream) return;
+      stopBackgroundCamera();
+      cameraStatus.textContent = cameraText[2];
+    }));
+    cameraFeed.muted = true;
+    cameraFeed.srcObject = stream;
+    await cameraFeed.play();
+    if (revision === cameraRevision) {
+      cameraFeed.hidden = false;
+      setCameraButton(true);
+    }
+  } catch (error) {
+    if (revision !== cameraRevision) return;
+    stopBackgroundCamera();
+    cameraStatus.textContent = cameraText[2];
+  } finally {
+    if (revision === cameraRevision) cameraBtn.disabled = false;
+  }
+}
+let wantsLiveCamera = true;
+cameraBtn.onclick = () => {
+  wantsLiveCamera = !backgroundStream;
+  if (wantsLiveCamera) startBackgroundCamera();
+  else stopBackgroundCamera();
+};
+window.addEventListener('pagehide', stopBackgroundCamera);
+window.addEventListener('pageshow', event => {
+  if (event.persisted && wantsLiveCamera) startBackgroundCamera();
+});
+startBackgroundCamera();
 
 const audio = document.getElementById("narration");
 const titleEl = document.getElementById("title");
@@ -167,6 +246,7 @@ function sizeViewer() {
 sizeViewer();
 const scene = new THREE.Scene();
 const lighting = setupStoryLighting(THREE, renderer, scene);
+renderer.setClearColor(0x000000, 0);
 const camera = new THREE.PerspectiveCamera(50, canvas.clientWidth / Math.max(1,canvas.clientHeight), 0.01, 500);
 camera.position.set(0, 0.6, 5);
 

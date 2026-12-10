@@ -480,7 +480,9 @@ const ZOOM_MIN = 0.45, ZOOM_MAX = 3.0;
 // 否则把书举到眼前时模型会歪掉，和真实空间对不上）。
 function applyPivot(item) {
   if (!item) return;
-  item.wrapper.rotation.set(elv * Math.PI / 180, az * Math.PI / 180, 0);
+  // MindAR's image is in XY, with +Z pointing out of the page.
+  // The story models are Y-up; stand their bases parallel to the page.
+  item.wrapper.rotation.set(Math.PI / 2 + elv * Math.PI / 180, az * Math.PI / 180, 0);
   const view = $("ar-container");
   const aspect = view.clientWidth / Math.max(1, view.clientHeight);
   // Keep more of the model in view on a narrow phone without moving its anchor.
@@ -829,21 +831,20 @@ function showItem(pageNo, restartScene = false) {
 
 // ---------- 识别 ----------
 let hideTimer = 0, wasHidden = true, scanRevision = 0;
+// Keep narration across a short interruption, never a stale model pose.
 const LOST_GRACE_MS = 1700;
-const TRACKING_HOLD_PAGES = new Set([1,7]);
-const TRACKING_HOLD_MS = 2600;
 const anchors = [];
 
 function updateAnchorPoses() {
   for (let i = 0; i < anchors.length; i++) {
     const anchor = anchors[i];
-    if (!anchor.group.visible) continue;
     const matrix = anchor.group.matrix;
-    if (TRACKING_HOLD_PAGES.has(CONFIG.targetMap[i]) &&
-        (!matrix.elements.every(Number.isFinite) || Math.abs(matrix.determinant()) < 1e-10)) continue;
+    const tracked = anchor.group.visible && matrix.elements.every(Number.isFinite) &&
+        Math.abs(matrix.determinant()) >= 1e-10;
+    anchor.presentation.visible = tracked;
+    if (!tracked) continue;
     anchor.presentation.matrix.copy(matrix);
     anchor.presentation.matrixWorldNeedsUpdate = true;
-    anchor.presentation.visible = true;
   }
 }
 
@@ -946,7 +947,7 @@ function onLost(ai) {
     setScanHint(true);
     setViewfinder(true);
     setStoryHUD(null);
-  }, TRACKING_HOLD_PAGES.has(pageNo) ? TRACKING_HOLD_MS : LOST_GRACE_MS);
+  }, LOST_GRACE_MS);
 }
 
 // ---------- 相机画面尺寸修正 ----------
@@ -1195,10 +1196,10 @@ async function startAR() {
 
       lighting = setupStoryLighting(THREE, renderer, scene, "ar");
 
-      CONFIG.pages.forEach((p, i) => {
+      CONFIG.targetMap.forEach((_pageNo, i) => {
         const anchor = mindar.addAnchor(i);
-        // MindAR hides its raw anchor immediately. Render under an independent
-        // group so a short dropout can keep the last valid marker pose.
+        // This MindAR build assigns .matrix directly without marking the world
+        // matrix dirty. Copy each live pose and invalidate it before rendering.
         anchor.presentation = new THREE.Group();
         anchor.presentation.matrixAutoUpdate = false;
         anchor.presentation.visible = false;
