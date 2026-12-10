@@ -328,7 +328,23 @@ function showPage2PreviewControls(sequence) {
 const orbit = { tx: 0, ty: 0.4, tz: 0, dist: 3.5, min: 0.4, max: 14, az: 0, el: 18 };
 let camReady = false, userZoom = false;
 let baseDist = 3.5;
-const HOME_EL = 18;
+const defaultHome = { az: 0, el: 18, distance: 1, offsetX: 0, offsetY: 0 };
+// Opening compositions calibrated against the portrait previews. Offsets are
+// fractions of the canvas width and height; Page 2 retains the original view.
+const pageHomes = {
+  1:  { az: 130, el: 18, distance: 1.053, offsetX: -0.001, offsetY: -0.030 },
+  3:  { az: 137, el: 15, distance: 1.064, offsetX: -0.004, offsetY: -0.010 },
+  4:  { az:  -5, el: 24, distance: 0.711, offsetX: -0.004, offsetY:  0.001 },
+  5:  { az:  85, el: 26, distance: 0.889, offsetX: -0.026, offsetY: -0.001 },
+  6:  { az:  22, el: 23, distance: 0.766, offsetX: -0.008, offsetY:  0.001 },
+  7:  { az: -28, el: 24, distance: 0.966, offsetX:  0.001, offsetY:  0.007 },
+  8:  { az:  33, el: 26, distance: 0.879, offsetX: -0.007, offsetY: -0.004 },
+  9:  { az:  79, el: 28, distance: 0.799, offsetX: -0.024, offsetY:  0.009 },
+  10: { az:  28, el: 32, distance: 0.972, offsetX: -0.006, offsetY: -0.007 },
+  11: { az:  25, el: 28, distance: 0.904, offsetX: -0.004, offsetY:  0.006 },
+  12: { az: -55, el: 27, distance: 0.968, offsetX:  0.001, offsetY:  0.001 }
+};
+const homeForPage = () => pageHomes[page] || defaultHome;
 let returning = false;
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 
@@ -346,18 +362,29 @@ function applyCam() {
 function fitCamera() {
   if (!currentObj || !framedSize) return;
   const size = framedSize;
-  const aspect = (canvas.clientWidth || innerWidth) / (canvas.clientHeight || innerHeight);
+  const home = homeForPage();
+  const width = canvas.clientWidth || innerWidth;
+  const height = canvas.clientHeight || innerHeight;
+  const aspect = width / height;
 
   orbit.tx = 0; orbit.ty = 0; orbit.tz = 0;
 
   const vfov = camera.fov * Math.PI / 180;
-  const hfov = 2 * Math.atan(Math.tan(vfov / 2) * aspect);
+  // On wider viewports, preserve the portrait composition's headroom instead
+  // of zooming farther in just because there is more horizontal space.
+  const fitAspect = home === defaultHome ? aspect : Math.min(aspect, 0.80);
+  const hfov = 2 * Math.atan(Math.tan(vfov / 2) * fitAspect);
   const halfW = size.x / 2, halfH = size.y / 2, halfD = size.z / 2;
   const dW = halfW / Math.tan(hfov / 2);
   const dH = halfH / Math.tan(vfov / 2);
   let final = (Math.max(dW, dH) + halfD * 0.9) * 1.18;
   if (!isFinite(final) || final <= 0) final = 4;
-  final = Math.max(0.3, final);
+  final = Math.max(0.3, final * home.distance);
+  // Shift the frame, not the orbit pivot, so drag and zoom still centre on the model.
+  if (home.offsetX || home.offsetY) {
+    const x = -width * home.offsetX * Math.min(1, 0.80 / aspect);
+    camera.setViewOffset(width, height, x, -height * home.offsetY, width, height);
+  } else camera.clearViewOffset();
   // The GLBs use different scene units; a fixed camera distance clipped large pages.
   camera.far = Math.max(500, final * 3 + size.length());
   camera.updateProjectionMatrix();
@@ -365,21 +392,22 @@ function fitCamera() {
   baseDist = final;
   orbit.min = final * 0.35;
   orbit.max = final * 2.6;
-  if (!userZoom) { orbit.dist = final; orbit.az = 0; orbit.el = HOME_EL; }
+  if (!userZoom) { orbit.dist = final; orbit.az = home.az; orbit.el = home.el; }
   camReady = true;
   applyCam();
 }
 
 function goHome() { returning = true; userZoom = false; }
 function stepHome(dt) {
-  let dAz = -orbit.az;
+  const home = homeForPage();
+  let dAz = home.az - orbit.az;
   dAz = ((dAz + 180) % 360 + 360) % 360 - 180;
   const k = 1 - Math.exp(-dt / 0.30);
   orbit.az += dAz * k;
-  orbit.el += (HOME_EL - orbit.el) * k;
+  orbit.el += (home.el - orbit.el) * k;
   orbit.dist += (baseDist - orbit.dist) * k;
-  if (Math.abs(dAz) < 0.6 && Math.abs(orbit.el - HOME_EL) < 0.6 && Math.abs(orbit.dist - baseDist) < 0.03) {
-    orbit.az = 0; orbit.el = HOME_EL; orbit.dist = baseDist;
+  if (Math.abs(dAz) < 0.6 && Math.abs(orbit.el - home.el) < 0.6 && Math.abs(orbit.dist - baseDist) < 0.03) {
+    orbit.az = home.az; orbit.el = home.el; orbit.dist = baseDist;
     returning = false;
   }
   applyCam();
