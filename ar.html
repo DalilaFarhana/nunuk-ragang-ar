@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
 <meta name="theme-color" content="#0e2318" />
 <title>Nunuk Ragang · AR</title>
+<link rel="preload" href="assets/targets/target1.mind" as="fetch" crossorigin="anonymous">
 <style>
   :root{
     --bg:#0d0b09; --card:#1b3826; --line:rgba(233,181,72,.22); --gold:#e9b548; --gold2:#f6cf76;
@@ -265,24 +266,17 @@
 <div id="dbg"></div>
 <audio id="narration" preload="none"></audio>
 
-<script src="config.js?v=p11-api"></script>
-<script src="life.js?v=life1"></script>
-
-<script type="importmap">
-{
-  "imports": {
-    "three": "./libs/three.js-r132/build/three.module.js",
-    "three/addons/": "./libs/three.js-r132/examples/jsm/"
-  }
-}
-</script>
+<script src="scripts/config.js?v=fast1"></script>
+<script src="scripts/life.js?v=fast1"></script>
 <script src="./libs/mindar/mindar-image-three.prod.js"></script>
 
 <script type="module">
-import { setupStoryLighting, prepareStoryModel } from "./lighting.js";
-import { getStoryBounds } from "./model-bounds.js";
-import { startStorySequence } from "./story-sequence.js";
-import { preferMobileStory, mobileStoryPath, fetchMobileStory } from "./mobile-story.js?v=p11-api";
+import { setupStoryLighting, prepareStoryModel } from "./scripts/lighting.js";
+import { getStoryBounds } from "./scripts/model-bounds.js";
+import { startStorySequence } from "./scripts/story-sequence.js";
+import { fetchStoryModel } from "./scripts/story-loader.js";
+import { GLTFLoader } from "./libs/three.js-r132/examples/jsm/loaders/GLTFLoader.js";
+import { MeshoptDecoder } from "./libs/three.js-r132/examples/jsm/libs/meshopt_decoder.module.js";
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
 let lang = params.get("lang") || localStorage.getItem("lang") || "en";
@@ -300,8 +294,7 @@ let wantPlay = false;
 const THREE = window.MINDAR.IMAGE.THREE;
 const MindARThree = window.MINDAR.IMAGE.MindARThree;
 
-const { GLTFLoader } = await import("three/addons/loaders/GLTFLoader.js");
-const { DRACOLoader } = await import("three/addons/loaders/DRACOLoader.js");
+
 
 // ---------- 文案 / 语言 ----------
 function applyStrings() {
@@ -467,7 +460,6 @@ const lowMemoryAR = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
   (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1) || params.get("lowmem") === "1";
 const constrainedScan = lowMemoryAR || /Android/.test(navigator.userAgent) || (navigator.deviceMemory || Infinity) <= 4;
 const USE_LRU = constrainedScan ? 1 : 2;
-const useMobileStory = preferMobileStory(params);
 const heavyStoryPages = new Set([1,6,10,11]);
 let scanDecodeTail = Promise.resolve();
 
@@ -490,15 +482,11 @@ function applyPivot(item) {
   item.wrapper.scale.setScalar(zoom * viewportScale);
 }
 
-let dracoLoader = null, gltfLoader = null;
+let gltfLoader = null;
 function getLoader() {
   if (gltfLoader) return gltfLoader;
-  dracoLoader = new DRACOLoader();
-  dracoLoader.setDecoderPath("./libs/three.js-r132/examples/js/libs/draco/gltf/");
-  gltfLoader = new GLTFLoader();
-  gltfLoader.setDRACOLoader(dracoLoader);
+  gltfLoader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
   if (lowMemoryAR) {
-    dracoLoader.setWorkerLimit(2);
     // Limit concurrent image decodes, not texture size or fidelity.
     const jobs = [];
     let running = 0;
@@ -611,16 +599,7 @@ function loadPageModel(pageNo) {
         label.textContent = T.loading + " " + (loaded / 1048576).toFixed(1) + " MB";
       }
     };
-    const original = arModelPath(pageData);
-    const mobile = useMobileStory && mobileStoryPath(original);
-    const buf = mobile
-      ? await fetchMobileStory(mobile, controller.signal, onProgress).catch(error => {
-          if (error.status !== 404 || controller.signal.aborted) throw error;
-          return fetchModel(original, onProgress, controller.signal);
-        })
-      : pageNo === 3 && !pageData.arModel
-        ? await takePage3Bytes(onProgress)
-        : await fetchModel(original, onProgress, controller.signal);
+    const buf = await fetchStoryModel(arModelPath(pageData), controller.signal, onProgress);
     if (controller.signal.aborted) throw abortedModel();
 
     const parseJob = scanDecodeTail.then(() => {
@@ -716,83 +695,6 @@ function abortedModel() { return new DOMException("A different page was selected
 
 function prioritiseModel(pageNo) {
   for (const [other, controller] of modelTransfers) if (other !== pageNo) controller.abort();
-  if (pageNo !== 3 && page3Transfer) {
-    const old = page3Transfer;
-    page3Transfer = null;
-    old.controller.abort();
-  }
-}
-
-function fetchModel(url, onProgress, signal) {
-  return new Promise((resolve, reject) => {
-    if (signal?.aborted) { reject(abortedModel()); return; }
-    const x = new XMLHttpRequest();
-    x.open("GET", url, true);
-    x.responseType = "arraybuffer";
-    x.timeout = 90000;
-    const abort = () => x.abort();
-    const finish = (fn, value) => { signal?.removeEventListener("abort", abort); fn(value); };
-    signal?.addEventListener("abort", abort, { once: true });
-    x.onprogress = (e) => onProgress(e.loaded, e.lengthComputable ? e.total : 0);
-    x.onload = () => x.status >= 200 && x.status < 300 ? finish(resolve, x.response) : finish(reject, new Error("HTTP_" + x.status));
-    x.onerror = () => finish(reject, new Error("MODEL_NETWORK"));
-    x.ontimeout = () => finish(reject, new Error("MODEL_TIMEOUT"));
-    x.onabort = () => finish(reject, abortedModel());
-    x.send();
-  });
-}
-
-// Prewarm only the bytes of page 3. The normal loader still receives the exact original GLB.
-let page3Transfer = null;
-function startPage3Transfer() {
-  if (page3Transfer) return page3Transfer;
-  const model = CONFIG.pages[2].model;
-  const transfer = { progress: null, onProgress: null, promise: null, controller: new AbortController() };
-  const signal = transfer.controller.signal;
-  const progress = (loaded, total) => {
-    transfer.progress = [loaded, total];
-    transfer.onProgress?.(loaded, total);
-  };
-  transfer.promise = (async () => {
-    if (typeof DecompressionStream === "function") {
-      try {
-        const compressed = await fetchModel(model + ".gz", progress, signal);
-        const signature = new Uint8Array(compressed, 0, Math.min(4, compressed.byteLength));
-        if (signature[0] === 0x1f && signature[1] === 0x8b) {
-          const stream = new Blob([compressed]).stream().pipeThrough(new DecompressionStream("gzip"));
-          const buffer = await new Response(stream).arrayBuffer();
-          if (signal.aborted) throw abortedModel();
-          return buffer;
-        }
-        if (signature.length === 4 && new DataView(compressed).getUint32(0, true) === 0x46546c67) return compressed;
-      } catch (error) {
-        if (signal.aborted) throw abortedModel();
-        console.warn("Page 3 compressed transfer unavailable; using original GLB.", error);
-      }
-    }
-    return fetchModel(model, progress, signal);
-  })().catch(error => {
-    if (page3Transfer === transfer) page3Transfer = null;
-    throw error;
-  });
-  page3Transfer = transfer;
-  return transfer;
-}
-
-async function takePage3Bytes(onProgress) {
-  const transfer = startPage3Transfer();
-  transfer.onProgress = onProgress;
-  if (transfer.progress) onProgress(...transfer.progress);
-  try { return await transfer.promise; }
-  finally { if (page3Transfer === transfer) page3Transfer = null; }
-}
-
-function prewarmPage3() {
-  if (useMobileStory || lowMemoryAR || CONFIG.pages[2]?.arModel) return;
-  const connection = navigator.connection;
-  if (connection?.saveData || connection?.effectiveType !== "4g" || (connection.downlink || 0) < 10) return;
-  if (!arReady || document.hidden || activePage || cache.has(3) || pendingLoads.has(3)) return;
-  startPage3Transfer().promise.catch(() => {});
 }
 
 // Page 3 has an aggregate clip and several alternate takes that animate the
@@ -1254,7 +1156,6 @@ async function startAR() {
     await starting;
     if (graphicsInterrupted) { try { mindar.stop(); } catch (_) {} return; }
     arReady = true;
-    setTimeout(prewarmPage3, 4500);
     clearTimeout(watchdog);
     setBoot(T.bootCamera, 1);
     refit();

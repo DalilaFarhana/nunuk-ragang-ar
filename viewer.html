@@ -88,30 +88,21 @@
     </div>
   </div>
 
-  <audio id="narration" preload="auto"></audio>
+  <audio id="narration" preload="none"></audio>
 
-<script src="config.js?v=p11-api"></script>
-<script src="life.js?v=life1"></script>
-<script type="importmap">
-{
-  "imports": {
-    "three": "./libs/three.js-r132/build/three.module.js",
-    "three/addons/": "./libs/three.js-r132/examples/jsm/"
-  }
-}
-</script>
+<script src="scripts/config.js?v=fast1"></script>
+<script src="scripts/life.js?v=fast1"></script>
 <script type="module">
-import { setupStoryLighting, prepareStoryModel } from "./lighting.js";
-import { getStoryBounds } from "./model-bounds.js";
-import { startStorySequence } from "./story-sequence.js";
-import { preferMobileStory, mobileStoryPath, fetchMobileStory } from "./mobile-story.js?v=p11-api";
-const THREE = await import("three");
-const { GLTFLoader } = await import("three/addons/loaders/GLTFLoader.js");
-const { DRACOLoader } = await import("three/addons/loaders/DRACOLoader.js");
+import { setupStoryLighting, prepareStoryModel } from "./scripts/lighting.js";
+import { getStoryBounds } from "./scripts/model-bounds.js";
+import { startStorySequence } from "./scripts/story-sequence.js";
+import { fetchStoryModel } from "./scripts/story-loader.js";
+import * as THREE from "./libs/three.js-r132/build/three.module.js";
+import { GLTFLoader } from "./libs/three.js-r132/examples/jsm/loaders/GLTFLoader.js";
+import { MeshoptDecoder } from "./libs/three.js-r132/examples/jsm/libs/meshopt_decoder.module.js";
 
 const params = new URLSearchParams(location.search);
 const total = CONFIG.pages.length;
-const useMobileStory = preferMobileStory(params);
 let page = parseInt(params.get("page") || "1", 10);
 if (!(page >= 1 && page <= total)) page = 1;
 let lang = params.get("lang") || localStorage.getItem("lang") || "en";
@@ -240,7 +231,9 @@ function setupActions(p) {
 const canvas = document.getElementById("scene");
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
 function sizeViewer() {
-  renderer.setPixelRatio(Math.min(devicePixelRatio || 1,useMobileStory && page === 1 ? 1.25 : 2));
+  const pixels = Math.max(1, canvas.clientWidth * canvas.clientHeight);
+  const cap = (page === 1 || page === 11) ? 1.5 : 2;
+  renderer.setPixelRatio(Math.min(devicePixelRatio || 1, cap, Math.sqrt(1800000 / pixels)));
   renderer.setSize(canvas.clientWidth,canvas.clientHeight,false);
 }
 sizeViewer();
@@ -269,12 +262,8 @@ canvas.addEventListener('webglcontextlost', event => {
   noteEl.append(document.createElement('br'),retry);
 });
 
-const dracoLoader = new DRACOLoader();
-dracoLoader.setDecoderPath("./libs/three.js-r132/examples/js/libs/draco/gltf/");
-const loader = new GLTFLoader();
-loader.setDRACOLoader(dracoLoader);
+const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
 if (/iPhone|iPad|iPod|Android/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)) {
-  dracoLoader.setWorkerLimit(2);
   loader.register(parser => {
     const textures = parser.textureLoader;
     const load = textures.load.bind(textures);
@@ -302,10 +291,8 @@ if (/iPhone|iPad|iPod|Android/.test(navigator.userAgent) || (navigator.platform 
 }
 
 let currentObj = null, mixer = null, fireMixer = null, life = null, framedSize = null, page2Preview = null;
-const createPage2Sequence = params.get('preview') === 'p2-sequence'
-  ? await import('./page2-sequence.js?v=p2-preview1').then(m => m.createPage2Sequence).catch(() => null)
-  : null;
-const previewPage2Sequence = typeof createPage2Sequence === 'function';
+// The original archive did not include the experimental preview module.
+const createPage2Sequence = null, previewPage2Sequence = false;
 let previewPlaying = true, previewPanel, previewRange, previewClock, previewPlay;
 function showPage2PreviewControls(sequence) {
   if (!previewPanel) {
@@ -510,7 +497,7 @@ function animLoop(now) {
     previewPlay.textContent = previewPlaying ? 'Jeda babak' : 'Mainkan babak';
   }
   if (returning) stepHome(dt);
-  if (!(useMobileStory && page === 1) || needsSceneDraw || page2Preview) {
+  if (needsSceneDraw || fireMixer || page2Preview) {
     needsSceneDraw = false;
     renderer.render(scene, camera);
   }
@@ -633,7 +620,7 @@ function renderPage() {
   const p = CONFIG.pages[page - 1];
   sizeViewer();
   needsSceneDraw = true;
-  const modelPath = page === 2 && previewPage2Sequence ? p.model : p.arModel || p.model;
+  const modelPath = p.model;
   if (p.audio[lang]) audio.src = p.audio[lang];
   else audio.removeAttribute('src');
   audio.load();
@@ -726,24 +713,7 @@ function renderPage() {
   const reportBytes = (read,totalBytes) => {
     if (revision === loadRevision && totalBytes > 0) noteEl.textContent = T.loading + ' ' + Math.min(100,Math.round(read / totalBytes * 100)) + '%';
   };
-  const getOriginal = () => fetch(url,{signal:controller.signal}).then(async response => {
-    if (!response.ok) throw new Error('HTTP '+response.status);
-    const totalBytes = Number(response.headers.get('Content-Length'));
-    if (!totalBytes || !response.body) return response.arrayBuffer();
-    let read = 0;
-    const progress = new TransformStream({ transform(chunk,stream) {
-      read += chunk.byteLength;
-      reportBytes(read,totalBytes);
-      stream.enqueue(chunk);
-    }});
-    return new Response(response.body.pipeThrough(progress)).arrayBuffer();
-  });
-  const mobile = useMobileStory && !(page === 2 && previewPage2Sequence) && mobileStoryPath(modelPath);
-  const download = mobile ? fetchMobileStory(mobile,controller.signal,reportBytes).catch(error => {
-    if (error.status !== 404 || controller.signal.aborted) throw error;
-    return getOriginal();
-  }) : getOriginal();
-  download.then(buffer => {
+  fetchStoryModel(url.href,controller.signal,reportBytes).then(buffer => {
     if (revision !== loadRevision || controller.signal.aborted) return;
     const parsing = viewerDecodeTail.then(() => {
       if (revision !== loadRevision || controller.signal.aborted) return;
