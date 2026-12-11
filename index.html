@@ -7,15 +7,7 @@
 <link rel="stylesheet" href="styles/site.css?v=fast1" />
 <style>
 /* --- Grup14 additions --- */
-.title-overlay{position:absolute;inset:0;z-index:4;display:flex;flex-direction:column;
-  justify-content:flex-start;align-items:center;gap:6px;padding:14px 10px;pointer-events:none;
-  transition:opacity .3s ease}
-.title-overlay.hide{opacity:0}
-.cover-title{font-family:Georgia,"Times New Roman",serif;font-weight:800;font-size:1.45rem;line-height:1.1;
-  color:#fdecc2;text-align:center;letter-spacing:.02em;
-  text-shadow:0 2px 0 #7b3f14,0 0 18px rgba(0,0,0,.55)}
-.cover-kicker{font-size:.55rem;letter-spacing:.22em;text-transform:uppercase;color:#ffe9b8;
-  background:rgba(60,30,8,.45);padding:3px 8px;border-radius:999px}
+.page-layer img[src$="/cover-legenda.png"]{object-fit:contain;background:#1c3325}
 .brand-text{font-family:Georgia,serif;font-weight:800;letter-spacing:.02em;color:var(--cream);font-size:1.15rem}
 </style>
 </head>
@@ -76,12 +68,8 @@
       <div class="book-pages"></div>
       <div class="book-spine"><span class="spine-title">Nunuk Ragang</span></div>
       <div class="book-front" id="bookFront">
-        <div class="page-layer" id="pageBack"><img id="backImg" src="assets/pages/cover.jpg" alt="Nunuk Ragang cover" onerror="this.src='assets/pages/page1.jpg'"/></div>
-        <div class="page-layer" id="pageLeaf"><img id="leafImg" alt="Nunuk Ragang page"/></div>
-        <div class="title-overlay" id="titleOverlay">
-          <span class="cover-kicker">Sabah · Kadazandusun</span>
-          <span class="cover-title">Nunuk Ragang</span>
-        </div>
+        <div class="page-layer" id="pageBack"><img id="backImg" src="assets/pages/cover-legenda.png" alt="Legenda Nunuk Ragang" onerror="this.src='assets/pages/page1.jpg'"/></div>
+        <div class="page-layer" id="pageLeaf"><img id="leafImg" alt=""/></div>
         <button class="pg-btn prev" id="pgPrev" aria-label="Previous page">‹</button>
         <button class="pg-btn next" id="pgNext" aria-label="Next page">›</button>
       </div>
@@ -818,12 +806,11 @@
   }
 
   // ---- 书本翻页（封面 + 故事 12 页） ----
-  const bookPages = ["assets/pages/cover.jpg", ...CONFIG.pages.map(p => p.thumb)];
+  const bookPages = ["assets/pages/cover-legenda.png", ...CONFIG.pages.map(p => p.thumb)];
   bookPages.forEach(src => { const im = new Image(); im.src = src; });
   let pg = 0, animating = false;
   const cover = document.getElementById("coverCard");
   const bookFront = document.getElementById("bookFront");
-  const titleOverlay = document.getElementById("titleOverlay");
   const isTouch = matchMedia("(pointer:coarse)").matches || "ontouchstart" in window;
   function faceFront(){ if (isTouch) cover.classList.add("front-facing"); }
   function faceBack(){ cover.classList.remove("front-facing"); cover.style.transform = ""; }
@@ -836,17 +823,16 @@
 
   function paint() {
     backImg.src = bookPages[pg];
+    backImg.alt = pg === 0 ? 'Legenda Nunuk Ragang' : `Nunuk Ragang — ${pg}`;
     leafImg.src = bookPages[pg];
     pgPrev.disabled = pg === 0;
     pgNext.disabled = pg === bookPages.length - 1;
-    titleOverlay.classList.toggle("hide", pg !== 0);
   }
 
   function turn(dir) {
     const target = pg + dir;
     if (animating || target < 0 || target > bookPages.length - 1) return;
     animating = true;
-    titleOverlay.classList.add("hide");
     bookFront.classList.add("turning");
     backImg.src = bookPages[target];
     leafImg.src = bookPages[pg];
