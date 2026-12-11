@@ -268,7 +268,7 @@
 
 <script src="scripts/config.js?v=fast1"></script>
 <script src="scripts/life.js?v=fast1"></script>
-<script src="./libs/mindar/mindar-image-three.prod.js"></script>
+<script src="./libs/mindar/mindar-image-three.prod.js?v=start2"></script>
 
 <script type="module">
 import { setupStoryLighting, prepareStoryModel } from "./scripts/lighting.js";
@@ -1079,14 +1079,16 @@ async function startAR() {
   showSheet("bootSheet");
   setBoot(T.bootCamera, 0.12);
 
-  // 相机迟迟不出画面时给出明确提示，而不是一直干等（含相机授权等待）
-  const watchdog = setTimeout(() => {
-    if (arReady) return;
-    const v = document.querySelector("#ar-container video");
-    if (v && v.videoWidth > 0) return;
-    showError(new Error("CAMERA_START_TIMEOUT"));
-  }, 25000);
-  window.__arWatchdog = watchdog;
+  // The same deadline covers camera permission, target loading and tracker warm-up.
+  const bootAbort = new AbortController();
+  let watchdog;
+  let cameraStarted = false;
+  function stopFailedStart() {
+    const stream = cameraEl()?.srcObject;
+    try { mindar?.stop(); } catch (_) {}
+    stream?.getTracks?.().forEach(track => track.stop());
+    renderer?.setAnimationLoop(null);
+  }
 
   try { unlockNarration(); } catch (_) {}
 
@@ -1150,13 +1152,29 @@ async function startAR() {
       });
     }
 
-    // MindAR loads the target once itself; no preliminary network copy.
+    mindar.targetSignal = bootAbort.signal;
     const starting = mindar.start();
     const startingVideo = cameraEl();
-    const targetLoading = () => { if (!arReady) setBoot(T.bootTarget, 0.45); };
+    const targetLoading = () => {
+      if (bootAbort.signal.aborted || graphicsInterrupted || arReady) return;
+      cameraStarted = true;
+      setBoot(T.bootTarget, 0.45, '…');
+    };
     if (startingVideo?.readyState >= 1) targetLoading();
     else startingVideo?.addEventListener("loadedmetadata", targetLoading, { once: true });
-    await starting;
+    // If permission arrives after the deadline, release any late camera stream.
+    starting.then(
+      () => { if (bootAbort.signal.aborted) stopFailedStart(); },
+      () => { if (bootAbort.signal.aborted) stopFailedStart(); }
+    );
+    const deadline = new Promise((_, reject) => {
+      watchdog = setTimeout(() => {
+        reject(new Error(cameraStarted ? 'AR_TARGET_TIMEOUT' : 'CAMERA_START_TIMEOUT'));
+        bootAbort.abort();
+      }, 25000);
+    });
+    window.__arWatchdog = watchdog;
+    await Promise.race([starting, deadline]);
     if (graphicsInterrupted) { try { mindar.stop(); } catch (_) {} return; }
     arReady = true;
     clearTimeout(watchdog);
@@ -1183,7 +1201,18 @@ async function startAR() {
     if (!activePage) { setViewfinder(true); setScanHint(true); }
   } catch (e) {
     clearTimeout(watchdog);
+    bootAbort.abort();
+    stopFailedStart();
+    if (graphicsInterrupted) return;
+    manualCameraRetry = true;
     showError(e);
+    if (cameraStarted) {
+      $("errMsg").textContent = ({
+        bm: 'Kamera sudah dibuka, tetapi pengimbas belum dapat menyediakan sasaran buku. Semak sambungan internet, kemudian tekan Cuba lagi. Anda juga boleh buka paparan 3D tanpa imbas.',
+        dsn: 'Sasaran buku belum sedia. Semak sambungan internet dan tekan Cuba lagi.',
+        en: 'The camera opened, but the book targets could not be prepared. Check your connection and tap Try again, or open the 3D viewer without scanning.'
+      })[lang] || T.errBody;
+    }
   }
 }
 
