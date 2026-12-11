@@ -265,7 +265,7 @@
 <div id="dbg"></div>
 <audio id="narration" preload="none"></audio>
 
-<script src="config.js?v=p356-blender1"></script>
+<script src="config.js?v=p11-api"></script>
 <script src="life.js?v=life1"></script>
 
 <script type="importmap">
@@ -282,8 +282,7 @@
 import { setupStoryLighting, prepareStoryModel } from "./lighting.js";
 import { getStoryBounds } from "./model-bounds.js";
 import { startStorySequence } from "./story-sequence.js";
-import { page11StoryClip } from "./page11-story.js";
-import { preferMobileStory, mobileStoryPath, fetchMobileStory } from "./mobile-story.js";
+import { preferMobileStory, mobileStoryPath, fetchMobileStory } from "./mobile-story.js?v=p11-api";
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
 let lang = params.get("lang") || localStorage.getItem("lang") || "en";
@@ -551,6 +550,7 @@ function disposeItem(item) {
   if (!item) return;
   try {
     if (item.mixer) { item.mixer.stopAllAction(); item.mixer.uncacheRoot(item.model); }
+    if (item.fireMixer) { item.fireMixer.stopAllAction(); item.fireMixer.uncacheRoot(item.model); }
     if (item.life && item.life.points) {
       item.life.points.geometry.dispose();
       if (item.life.points.material) {
@@ -651,7 +651,6 @@ function loadPageModel(pageNo) {
       disposeItem({ model, wrapper: new THREE.Group() });
       throw abortedModel();
     }
-    if (pageNo === 11 && gltf.animations.length === 1) gltf.animations[0] = page11StoryClip(THREE, model, gltf.animations[0]);
     prepareStoryModel(model);
     // Page 3's exported character bounds are in the bind pose, far from the
     // animated meshes. Three.js r132 can incorrectly cull them as the page turns.
@@ -667,7 +666,14 @@ function loadPageModel(pageNo) {
     anchor.presentation.add(wrapper);
 
     const mixer = new THREE.AnimationMixer(model);
-    const exportedClips = gltf.animations || [];
+    const authored = gltf.animations || [];
+    const fire = pageNo === 11 && authored.find(c => c.name === 'P11 Api Unggun');
+    const fireMixer = fire ? new THREE.AnimationMixer(model) : null;
+    if (fireMixer) {
+      fireMixer.clipAction(fire).setLoop(THREE.LoopRepeat, Infinity).play();
+      fireMixer.update(0);
+    }
+    const exportedClips = authored.filter(c => c !== fire);
     const clips = pageNo === 3 && !pageData.arBaked ? selectPage3Clips(exportedClips) : exportedClips;
     const speed = CONFIG.animSpeed || 1;
     clips.forEach(c => {
@@ -676,7 +682,7 @@ function loadPageModel(pageNo) {
       a.timeScale = speed;
     });
 
-    const item = { wrapper, model, mixer, clips, life: null };
+    const item = { wrapper, model, mixer, fireMixer, clips, life: null };
 
     // 生命感层：树叶轻摆 / 呼吸 / 浮尘（在页面坐标系里分布）
     if (window.NRLife && localBounds) {
@@ -1223,6 +1229,7 @@ async function startAR() {
           // A slow upload or a stalled tab must not skip the opening action.
           const elapsed = it.bakedStoryAction ? (captionPage === shownPage ? Math.min(dt, 0.12) : 0) : dt;
           if (it.mixer) it.mixer.update(elapsed);
+          if (it.fireMixer) it.fireMixer.update(Math.min(dt, 0.12));
           if (it.life) it.life.update(dt, el);
         });
         if (graphicsInterrupted) return;

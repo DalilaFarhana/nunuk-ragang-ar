@@ -302,7 +302,7 @@ const CONFIG = {
     // PAGE 11
     {
       page: 11,
-      model: "assets/models/P11-v2.glb",
+      model: "assets/models/P11-v4.glb",
       scale: 0.5,
       position: [0, 0, 0.1],
 

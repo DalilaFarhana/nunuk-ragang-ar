@@ -1,7 +1,7 @@
 // The lightweight copies have exactly the same scene and animation data.
 const plain = new Set(['P1.glb', 'P2-v2.glb']);
 const compressed = new Set(['P3-v2.glb','P4.glb','P5-v2.glb','P6-v2.glb','P7.glb',
-  'P8-v2.glb','P9.glb','P10.glb','P11-v2.glb','P12-v2.glb']);
+  'P8-v2.glb','P9.glb','P10.glb','P11-v4.glb','P12-v2.glb']);
 
 export function preferMobileStory(params) {
   if (params.has('mobile')) return params.get('mobile') === '1';

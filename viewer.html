@@ -90,7 +90,7 @@
 
   <audio id="narration" preload="auto"></audio>
 
-<script src="config.js"></script>
+<script src="config.js?v=p11-api"></script>
 <script src="life.js?v=life1"></script>
 <script type="importmap">
 {
@@ -104,8 +104,7 @@
 import { setupStoryLighting, prepareStoryModel } from "./lighting.js";
 import { getStoryBounds } from "./model-bounds.js";
 import { startStorySequence } from "./story-sequence.js";
-import { page11StoryClip } from "./page11-story.js";
-import { preferMobileStory, mobileStoryPath, fetchMobileStory } from "./mobile-story.js";
+import { preferMobileStory, mobileStoryPath, fetchMobileStory } from "./mobile-story.js?v=p11-api";
 const THREE = await import("three");
 const { GLTFLoader } = await import("three/addons/loaders/GLTFLoader.js");
 const { DRACOLoader } = await import("three/addons/loaders/DRACOLoader.js");
@@ -302,7 +301,7 @@ if (/iPhone|iPad|iPod|Android/.test(navigator.userAgent) || (navigator.platform 
   });
 }
 
-let currentObj = null, mixer = null, life = null, framedSize = null, page2Preview = null;
+let currentObj = null, mixer = null, fireMixer = null, life = null, framedSize = null, page2Preview = null;
 const createPage2Sequence = params.get('preview') === 'p2-sequence'
   ? await import('./page2-sequence.js?v=p2-preview1').then(m => m.createPage2Sequence).catch(() => null)
   : null;
@@ -492,6 +491,7 @@ let lastTick = performance.now();
 function animLoop(now) {
   const dt = Math.min((now - lastTick) / 1000, 0.12);
   lastTick = now;
+  if (fireMixer) fireMixer.update(dt);
   const timed = playing || (finished && storyTime < audio.currentTime);
   const elapsed = timed ? (audio.getAttribute('src') ? Math.max(0,audio.currentTime - storyTime) : dt) : 0;
   if (elapsed > 0) {
@@ -583,6 +583,7 @@ function disposeCurrent() {
   page2Preview = null;
   if (previewPanel) previewPanel.style.display = "none";
   if (mixer) { mixer.stopAllAction(); mixer = null; }
+  if (fireMixer) { fireMixer.stopAllAction(); fireMixer.uncacheRoot(currentObj); fireMixer = null; }
   if (life) {
     if (life.points) {
       life.points.parent && life.points.parent.remove(life.points);
@@ -664,7 +665,6 @@ function renderPage() {
       if (revision !== loadRevision) { disposeModel(gltf.scene); return; }
       clearTimeout(slowTimer);
       const obj = gltf.scene;
-      if (page === 11 && gltf.animations.length === 1) gltf.animations[0] = page11StoryClip(THREE, obj, gltf.animations[0]);
       prepareStoryModel(obj);
       if (page === 3 || page === 11 || p.arBaked) obj.traverse(n => { if (n.isSkinnedMesh) n.frustumCulled = false; });
       lighting.setPage(p.page);
@@ -685,7 +685,14 @@ function renderPage() {
         };
       });
 
-      const clips = activeClips = selectClips(p,gltf.animations || []);
+      const authored = gltf.animations || [];
+      const fire = page === 11 && authored.find(c => c.name === 'P11 Api Unggun');
+      if (fire) {
+        fireMixer = new THREE.AnimationMixer(obj);
+        fireMixer.clipAction(fire).setLoop(THREE.LoopRepeat, Infinity).play();
+        fireMixer.update(0);
+      }
+      const clips = activeClips = selectClips(p,authored.filter(c => c !== fire));
       if (clips.length && page === 2 && previewPage2Sequence) {
         mixer = new THREE.AnimationMixer(obj);
         page2Preview = createPage2Sequence(THREE, obj, mixer, clips);
