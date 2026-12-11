@@ -474,7 +474,10 @@ function applyPivot(item) {
   if (!item) return;
   // MindAR's image is in XY, with +Z pointing out of the page.
   // The story models are Y-up; stand their bases parallel to the page.
-  item.wrapper.rotation.set(Math.PI / 2 + elv * Math.PI / 180, az * Math.PI / 180, 0);
+  // On Page 1 the animal side faces the reader at the default book pose.
+  // Apply this turn in book coordinates, before the live anchor transform.
+  const homeAz = item.pageNo === 1 ? -135 : 0;
+  item.wrapper.rotation.set(Math.PI / 2 + elv * Math.PI / 180, (homeAz + az) * Math.PI / 180, 0);
   const view = $("ar-container");
   const aspect = view.clientWidth / Math.max(1, view.clientHeight);
   // Keep more of the model in view on a narrow phone without moving its anchor.
@@ -661,7 +664,7 @@ function loadPageModel(pageNo) {
       a.timeScale = speed;
     });
 
-    const item = { wrapper, model, mixer, fireMixer, clips, life: null };
+    const item = { pageNo, wrapper, model, mixer, fireMixer, clips, life: null };
 
     // 生命感层：树叶轻摆 / 呼吸 / 浮尘（在页面坐标系里分布）
     if (window.NRLife && localBounds) {
@@ -1273,7 +1276,7 @@ $("replayBtn").onclick = () => {
   cache.get(activePage)?.bakedStoryAction?.reset().play();
   playNarration(activePage);
 };
-$("resetBtn").onclick = () => { const item = currentPivot(); az = 0; elv = 0; zoom = 1; applyPivot(item); };
+$("resetBtn").onclick = () => resetView(currentPivot());
 $("muteBtn").onclick = () => {
   muted = !muted; audio.muted = muted;
   $("muteBtn").setAttribute("aria-pressed", muted);
