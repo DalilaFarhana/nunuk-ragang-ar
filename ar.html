@@ -474,9 +474,9 @@ function applyPivot(item) {
   if (!item) return;
   // MindAR's image is in XY, with +Z pointing out of the page.
   // The story models are Y-up; stand their bases parallel to the page.
-  // On Page 1 the animal side faces the reader at the default book pose.
-  // Apply this turn in book coordinates, before the live anchor transform.
-  const homeAz = item.pageNo === 1 ? -135 : 0;
+  // Turn the animal side forward on Page 1 and the character side on Page 3.
+  // Apply these starting angles in book coordinates, before the live anchor transform.
+  const homeAz = item.pageNo === 1 ? -135 : item.pageNo === 3 ? -150 : 0;
   item.wrapper.rotation.set(Math.PI / 2 + elv * Math.PI / 180, (homeAz + az) * Math.PI / 180, 0);
   const view = $("ar-container");
   const aspect = view.clientWidth / Math.max(1, view.clientHeight);
