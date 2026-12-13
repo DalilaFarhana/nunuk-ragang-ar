@@ -65,7 +65,7 @@ const CONFIG = {
     // PAGE 1
     {
       page: 1,
-      model: "assets/models/page-01-r1.glb",
+      model: "assets/models/page-01-r2.glb",
       scale: 0.5,
       position: [0, 0, 0.1],
 

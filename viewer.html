@@ -96,7 +96,7 @@
 import { setupStoryLighting, prepareStoryModel } from "./scripts/lighting.js";
 import { getStoryBounds } from "./scripts/model-bounds.js";
 import { createStoryTimeline } from "./scripts/story-sequence.js?v=narasi1";
-import { fetchStoryModel } from "./scripts/story-loader.js";
+import { fetchStoryModel } from "./scripts/story-loader.js?v=retry1";
 import * as THREE from "./libs/three.js-r132/build/three.module.js";
 import { GLTFLoader } from "./libs/three.js-r132/examples/jsm/loaders/GLTFLoader.js";
 import { MeshoptDecoder } from "./libs/three.js-r132/examples/jsm/libs/meshopt_decoder.module.js";
@@ -502,6 +502,7 @@ function animLoop(now) {
       ready = true;
       noteEl.style.display = 'none';
       paintPlayback();
+      warmNextPage(revision);
     });
   }
   requestAnimationFrame(animLoop);
@@ -559,6 +560,31 @@ window.addEventListener('pagehide', pausePlayback);
 
 //Loading & Rendering
 let slowTimer = null;
+let nextWarm = null;
+function warmNextPage(revision) {
+  const path = CONFIG.pages[page]?.model;
+  const connection = navigator.connection;
+  if (!path || connection?.saveData || /^(slow-)?2g$/.test(connection?.effectiveType || '')) return;
+  setTimeout(async () => {
+    if (!ready || revision !== loadRevision || document.hidden) return;
+    nextWarm?.abort();
+    const warmer = nextWarm = new AbortController();
+    try {
+      const res = await fetch(new URL(path, document.baseURI), {
+        signal: warmer.signal, cache: 'force-cache', priority: 'low'
+      });
+      // Warm the HTTP cache without decoding textures or retaining a second GLB.
+      if (res.ok && res.body && typeof WritableStream === 'function') {
+        await res.body.pipeTo(new WritableStream(), {signal: warmer.signal});
+      }
+    } catch (_) {
+      // Optional prefetch; the actual page loader can still retry.
+    } finally {
+      if (nextWarm === warmer) nextWarm = null;
+    }
+  }, 800);
+}
+window.addEventListener('pagehide', () => nextWarm?.abort());
 function disposeCurrent() {
   page2Preview = null;
   if (previewPanel) previewPanel.style.display = "none";
@@ -607,6 +633,7 @@ function disposeModel(model) {
 function renderPage() {
   const revision = ++loadRevision;
   transfer?.abort();
+  nextWarm?.abort();
   const controller = transfer = new AbortController();
   ready = presented = drewModel = finished = false;
   storyTime = 0;
@@ -707,7 +734,12 @@ function renderPage() {
   const reportBytes = (read,totalBytes) => {
     if (revision === loadRevision && totalBytes > 0) noteEl.textContent = T.loading + ' ' + Math.min(100,Math.round(read / totalBytes * 100)) + '%';
   };
-  fetchStoryModel(url.href,controller.signal,reportBytes).then(buffer => {
+  const fetchLimit = setTimeout(() => {
+    if (revision !== loadRevision || controller.signal.aborted) return;
+    controller.abort();
+    failed(new Error('MODEL_DOWNLOAD_TIMEOUT'));
+  }, 50000);
+  fetchStoryModel(url.href,controller.signal,reportBytes).finally(() => clearTimeout(fetchLimit)).then(buffer => {
     if (revision !== loadRevision || controller.signal.aborted) return;
     const parsing = viewerDecodeTail.then(() => {
       if (revision !== loadRevision || controller.signal.aborted) return;

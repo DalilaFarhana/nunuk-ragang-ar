@@ -5,6 +5,7 @@ import hashlib
 import json
 import re
 import shutil
+import struct
 import subprocess
 from pathlib import Path
 
@@ -18,12 +19,33 @@ def sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
+def copy_translation(payload, plain, patch):
+    def split(data):
+        magic, version, total, size, marker = struct.unpack_from('<4sIII4s', data)
+        if (magic, version, total, marker) != (b'glTF', 2, len(data), b'JSON'):
+            raise ValueError('Invalid GLB')
+        return json.loads(data[20:20 + size]), data[20 + size:]
+    current, _ = split(plain)
+    cached, binary = split(gzip.decompress(payload))
+    idx = patch['index']
+    node, older = current['nodes'][idx], cached['nodes'][idx]
+    if node['name'] != patch['name'] or older['name'] != patch['name']:
+        raise ValueError('Cached target node does not match')
+    older['translation'] = node['translation']
+    js = json.dumps(cached, ensure_ascii=False, separators=(',', ':')).encode()
+    js += b' ' * (-len(js) % 4)
+    return gzip.compress(struct.pack('<4sIII4s', b'glTF', 2, 20 + len(js) + len(binary),
+                                      len(js), b'JSON') + js + binary, compresslevel=6, mtime=0)
+
+
 def cached_payload(name, plain, manifest, reuse_dir):
     """Reuse a proven exact version only if both files match their fingerprints."""
     entry = manifest['models'].get(name)
     if not entry or sha(plain) != entry['editable_sha256']:
         return None
-    artifact = name + '.gz'
+    artifact = entry.get('historical_artifact', name + '.gz')
+    if not re.fullmatch(r'page-\d{2}-r\d+\.glb\.gz', artifact):
+        return None
     try:
         if reuse_dir is not None:
             data = (reuse_dir / artifact).read_bytes()
@@ -36,7 +58,15 @@ def cached_payload(name, plain, manifest, reuse_dir):
             data = result.stdout
     except (OSError, subprocess.TimeoutExpired):
         return None
-    return data if sha(data) == entry['web_gzip_sha256'] else None
+    if sha(data) != entry['web_gzip_sha256']:
+        return None
+    patch = entry.get('copy_node_translation')
+    if patch:
+        try:
+            return copy_translation(data, plain, patch)
+        except (ValueError, KeyError, IndexError, OSError, struct.error):
+            return None
+    return data
 
 
 def build(output, reuse_dir):

@@ -1,9 +1,11 @@
 {
   "commit": "382222bfad010cdb55f3f763fb415e8b921630df",
   "models": {
-    "page-01-r1.glb": {
-      "editable_sha256": "6edb397e0b0343b43eee1ca0be505a41880b164a2227d91d5dbe2417324e8499",
-      "web_gzip_sha256": "6307d5305f125c08964a9ab6cb7611ea711fa70477015e42f5d49497bb84c2f6"
+    "page-01-r2.glb": {
+      "editable_sha256": "8b347b70705e83c3dcb2c31fa196e38a6f51c3842f4a3088b00a12bd749358e8",
+      "web_gzip_sha256": "6307d5305f125c08964a9ab6cb7611ea711fa70477015e42f5d49497bb84c2f6",
+      "historical_artifact": "page-01-r1.glb.gz",
+      "copy_node_translation": {"index": 78, "name": "AnimalArmature"}
     },
     "page-02-r1.glb": {
       "editable_sha256": "10817e17c3cb53128ebb389c98fbd89fe73984dcd8b931fb586ae530ef387b08",
