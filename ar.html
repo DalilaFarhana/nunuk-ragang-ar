@@ -267,7 +267,7 @@
 <audio id="narration" preload="none"></audio>
 
 <script src="scripts/config.js?v=glb-edit1"></script>
-<script src="./libs/mindar/mindar-image-three.prod.js?v=start2"></script>
+<script src="./libs/mindar/mindar-image-three.prod.js?v=start3"></script>
 
 <script type="module">
 import { setupStoryLighting, prepareStoryModel } from "./scripts/lighting.js";
@@ -872,6 +872,82 @@ let restartingCam = false, automaticCameraRetryUsed = false, manualCameraRetry =
 let blackProbe = null;
 
 function cameraEl() { return document.querySelector("#ar-container video"); }
+const scanTarget = 'assets/targets/target1.mind';
+
+function scanError(code, detail) {
+  const e = new Error(detail || code);
+  e.name = code;
+  return e;
+}
+
+// Request the camera within the Start button gesture. Unlike the bundled
+// startVideo method, keep the real permission error and clean up late streams.
+async function openScanCamera(scanner) {
+  const signal = scanner.targetSignal;
+  const v = scanner.video = document.createElement('video');
+  v.autoplay = true;
+  v.muted = true;
+  v.defaultMuted = true;
+  v.playsInline = true;
+  v.setAttribute('webkit-playsinline', '');
+  Object.assign(v.style, {position:'absolute', top:'0', left:'0', zIndex:'-2'});
+  scanner.container.appendChild(v);
+  let stream;
+  try {
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({audio:false, video:{facingMode:{ideal:'environment'}}});
+    } catch (e) {
+      if (signal?.aborted || !['NotFoundError','OverconstrainedError'].includes(e.name)) throw e;
+      stream = await navigator.mediaDevices.getUserMedia({audio:false, video:true});
+    }
+    if (signal?.aborted) throw scanError('AbortError');
+    await new Promise((resolve, reject) => {
+      const clean = () => {
+        v.removeEventListener('loadeddata', ready);
+        v.removeEventListener('playing', ready);
+        v.removeEventListener('error', failed);
+        signal?.removeEventListener('abort', aborted);
+      };
+      const ready = () => {
+        if (v.readyState < 2 || !v.videoWidth || !v.videoHeight) return;
+        clean();
+        v.width = v.videoWidth;
+        v.height = v.videoHeight;
+        resolve();
+      };
+      const failed = () => { clean(); reject(scanError('CAMERA_VIDEO_ERROR')); };
+      const aborted = () => { clean(); reject(scanError('AbortError')); };
+      v.addEventListener('loadeddata', ready);
+      v.addEventListener('playing', ready);
+      v.addEventListener('error', failed);
+      signal?.addEventListener('abort', aborted, {once:true});
+      v.srcObject = stream;
+      wakeCamera(v);
+      if (signal?.aborted) aborted();
+      else if (v.readyState >= 1) ready();
+    });
+  } catch (e) {
+    stream?.getTracks().forEach(track => track.stop());
+    v.remove();
+    throw e;
+  }
+}
+
+async function fetchScanTarget(signal, progress) {
+  const response = await fetch(scanTarget, {signal, cache:'force-cache'});
+  if (!response.ok) throw scanError('AR_TARGET_HTTP_' + response.status);
+  const total = response.headers.get('Content-Encoding') ? 0 : Number(response.headers.get('Content-Length'));
+  let body = response.body;
+  if (body && total > 0 && typeof TransformStream === 'function') {
+    let read = 0;
+    body = body.pipeThrough(new TransformStream({transform(chunk, output) {
+      read += chunk.byteLength;
+      progress(Math.min(1, read / total));
+      output.enqueue(chunk);
+    }}));
+  }
+  return body ? new Response(body).arrayBuffer() : response.arrayBuffer();
+}
 
 function wakeCamera(video) {
   if (!video) return;
@@ -1053,14 +1129,17 @@ async function startAR() {
   showSheet("bootSheet");
   setBoot(T.bootCamera, 0.12);
 
-  // The same deadline covers camera permission, target loading and tracker warm-up.
+  // Load the book targets and request the camera in parallel. Give the two
+  // stages separate deadlines so a slow download is not reported as a camera error.
   const bootAbort = new AbortController();
   let watchdog;
-  let cameraStarted = false;
+  let cameraStarted = false, targetProgress = 0;
   function stopFailedStart() {
-    const stream = cameraEl()?.srcObject;
+    const video = cameraEl();
+    const stream = video?.srcObject;
     try { mindar?.stop(); } catch (_) {}
     stream?.getTracks?.().forEach(track => track.stop());
+    video?.remove();
     renderer?.setAnimationLoop(null);
   }
 
@@ -1070,10 +1149,11 @@ async function startAR() {
     if (!renderer) {
       mindar = new MindARThree({
         container: document.querySelector("#ar-container"),
-        imageTargetSrc: "assets/targets/target1.mind",
+        imageTargetSrc: scanTarget,
         maxTrack: 1,
         uiLoading: "no", uiScanning: "no", uiError: "no"
       });
+      mindar._startVideo = () => openScanCamera(mindar);
       scene = mindar.scene;
       camera = mindar.camera;
       renderer = mindar.renderer;
@@ -1127,28 +1207,32 @@ async function startAR() {
     }
 
     mindar.targetSignal = bootAbort.signal;
-    const starting = mindar.start();
-    const startingVideo = cameraEl();
-    const targetLoading = () => {
-      if (bootAbort.signal.aborted || graphicsInterrupted || arReady) return;
-      cameraStarted = true;
-      setBoot(T.bootTarget, 0.45, '…');
-    };
-    if (startingVideo?.readyState >= 1) targetLoading();
-    else startingVideo?.addEventListener("loadedmetadata", targetLoading, { once: true });
-    // If permission arrives after the deadline, release any late camera stream.
-    starting.then(
-      () => { if (bootAbort.signal.aborted) stopFailedStart(); },
-      () => { if (bootAbort.signal.aborted) stopFailedStart(); }
-    );
-    const deadline = new Promise((_, reject) => {
-      watchdog = setTimeout(() => {
-        reject(new Error(cameraStarted ? 'AR_TARGET_TIMEOUT' : 'CAMERA_START_TIMEOUT'));
-        bootAbort.abort();
-      }, 25000);
+    mindar.targetBuffer = fetchScanTarget(bootAbort.signal, frac => {
+      targetProgress = frac;
+      if (cameraStarted && !bootAbort.signal.aborted) setBoot(T.bootTarget, 0.45 + 0.4 * frac);
     });
-    window.__arWatchdog = watchdog;
-    await Promise.race([starting, deadline]);
+    mindar.targetBuffer.catch(() => {}); // MindAR awaits this after camera metadata.
+    let failDeadline;
+    const deadline = new Promise((_, reject) => { failDeadline = reject; });
+    function setDeadline(code, ms) {
+      clearTimeout(watchdog);
+      watchdog = window.__arWatchdog = setTimeout(() => failDeadline(scanError(code)), ms);
+    }
+    setDeadline('CAMERA_START_TIMEOUT', 18000);
+    const open = mindar._startVideo;
+    mindar._startVideo = async () => {
+      await open();
+      if (bootAbort.signal.aborted) throw scanError('AbortError');
+      cameraStarted = true;
+      setBoot(T.bootTarget, 0.45 + 0.4 * targetProgress, targetProgress ? undefined : '…');
+      setDeadline('AR_TARGET_TIMEOUT', 50000);
+    };
+    const starting = mindar.start();
+    try { await Promise.race([starting, deadline]); }
+    finally {
+      mindar._startVideo = open;
+      mindar.targetBuffer = null;
+    }
     if (graphicsInterrupted) { try { mindar.stop(); } catch (_) {} return; }
     arReady = true;
     clearTimeout(watchdog);
@@ -1181,11 +1265,19 @@ async function startAR() {
     manualCameraRetry = true;
     showError(e);
     if (cameraStarted) {
-      $("errMsg").textContent = ({
-        bm: 'Kamera sudah dibuka, tetapi pengimbas belum dapat menyediakan sasaran buku. Semak sambungan internet, kemudian tekan Cuba lagi. Anda juga boleh buka paparan 3D tanpa imbas.',
-        dsn: 'Sasaran buku belum sedia. Semak sambungan internet dan tekan Cuba lagi.',
-        en: 'The camera opened, but the book targets could not be prepared. Check your connection and tap Try again, or open the 3D viewer without scanning.'
-      })[lang] || T.errBody;
+      $("errTitle").textContent = lang === 'bm' ? 'Penanda buku belum sedia' : 'Book targets could not load';
+      $("errMsg").textContent = lang === 'bm'
+        ? 'Kamera sudah dibuka. Penanda buku belum siap dimuatkan. Semak sambungan internet dan tekan Cuba lagi.'
+        : 'The camera opened, but the book targets were not ready. Check your connection and tap Try again.';
+    } else if (['NotAllowedError','SecurityError'].includes(e?.name)) {
+      $("errTitle").textContent = lang === 'bm' ? 'Akses kamera tidak dibenarkan' : 'Camera permission denied';
+      $("errMsg").textContent = lang === 'bm'
+        ? 'Buka pautan terus dalam Safari atau Chrome, benarkan kamera untuk laman ini, kemudian cuba semula.'
+        : 'Open the link directly in Safari or Chrome and allow this site to use the camera, then try again.';
+    } else if (e?.name === 'NotReadableError') {
+      $("errMsg").textContent = lang === 'bm'
+        ? 'Kamera tidak boleh digunakan sekarang. Tutup tab No Book atau aplikasi lain yang sedang menggunakan kamera, kemudian cuba lagi.'
+        : 'The camera is unavailable. Close No Book or any other app using the camera, then try again.';
     }
   }
 }
