@@ -472,11 +472,21 @@ let scanDecodeTail = Promise.resolve();
 // Gestures: Rotate Around the Model + Pinch-to-Zoom
 let az = 0, elv = 0, zoom = 1, lastTouch = 0;
 const ZOOM_MIN = 0.45, ZOOM_MAX = 3.0;
-// All 12 compiled book targets cover the printed artwork and text (902 × 1280).
-// MindAR's anchor has width 1 and height in the same units.
-const BOOK_PAGE_HEIGHT = 1280 / 902;
+// MindAR's anchor is one printed-image width. Estimate the paper size from
+// the photographed print, then use the physical A5 aspect ratio (148 × 210).
+const A5_PAGE_WIDTH = 1.38;
+const BOOK_PAGE_HEIGHT = A5_PAGE_WIDTH * 210 / 148;
+const A5_CENTER_Y = -0.035;
 const BOOK_SURFACE_GAP = 0.008;
-const defaultBookAngle = pageNo => pageNo === 1 ? -135 : pageNo === 3 ? -150 : 0;
+// Align the actual rectangular bases to the sheet, not the scene bounds.
+// Angles are measured from the low-lying terrain edges of the shipped GLBs.
+const BOOK_BASE_ANGLES = [-180, 0, -180, -34.0, 0, 22.5, -1.8, 0, 28.4, 0, 0, 0];
+// Width and depth of each terrain footprint after the rotation above. Tall
+// trees and animated rigs must not influence the fitted ground size.
+const BOOK_BASE_SIZES = [[49.462,47.753],[8.1,8.1],[49.429,47.901],[1.672,1.877],
+  [5.801,5.801],[16.844,16.856],[11.694,11.938],[4.54,4.61],[10.103,9.998],
+  [13.987,13.987],[6.85,6.85],[7.014,8.996]];
+const defaultBookAngle = pageNo => BOOK_BASE_ANGLES[pageNo - 1] ?? 0;
 
 // The model is strictly aligned with the book page: its orientation is entirely determined by the target pose calculated by MindAR.
 // The model follows the tilt of the phone or book accordingly (without applying additional gyroscope-based tilt).
@@ -534,12 +544,9 @@ function normalizeModel(model, pageNo) {
   if (box.isEmpty()) return null;
   const size = box.getSize(new THREE.Vector3());
   const center = box.getCenter(new THREE.Vector3());
-  const angle = defaultBookAngle(pageNo) * Math.PI / 180;
-  const c = Math.abs(Math.cos(angle)), a = Math.abs(Math.sin(angle));
-  const width = c * size.x + a * size.z;
-  const depth = a * size.x + c * size.z;
+  const [width, depth] = BOOK_BASE_SIZES[pageNo - 1] || [size.x, size.z];
   const s = width > 1e-6 && depth > 1e-6
-    ? Math.min(1.08 / width, BOOK_PAGE_HEIGHT / depth)
+    ? Math.min(A5_PAGE_WIDTH / width, BOOK_PAGE_HEIGHT / depth)
     : 1 / (Math.max(size.x, size.y, size.z) || 1);
   model.scale.setScalar(s);
   // Center the model horizontally; vertically align the bottom of the model with the book page plane (previously, it was aligned using the geometric center).
@@ -557,10 +564,10 @@ function createPageGround(pageNo) {
   const tones = [0xaaa16e, 0xb6bd80, 0xaaa16e, 0xbdb480, 0xb5b477, 0xb0a37f,
     0xb6a478, 0xa9af74, 0xb6ab77, 0xaeb276, 0x9ba96e, 0xaeb584];
   const ground = new THREE.Mesh(
-    new THREE.PlaneGeometry(1.008, BOOK_PAGE_HEIGHT + 0.008),
-    new THREE.MeshBasicMaterial({ color: tones[pageNo - 1], toneMapped: false })
+    new THREE.PlaneGeometry(A5_PAGE_WIDTH + 0.008, BOOK_PAGE_HEIGHT + 0.008),
+    new THREE.MeshBasicMaterial({ color: tones[pageNo - 1], toneMapped: false, side: THREE.DoubleSide })
   );
-  ground.position.z = BOOK_SURFACE_GAP / 3;
+  ground.position.set(0, A5_CENTER_Y, BOOK_SURFACE_GAP / 3);
   ground.visible = false;
   return ground;
 }
@@ -675,7 +682,7 @@ function loadPageModel(pageNo) {
     const localBounds = normalizeModel(model, pageNo);
 
     const wrapper = new THREE.Group();         // 手势旋转 / 缩放
-    wrapper.position.set(0, 0, BOOK_SURFACE_GAP);
+    wrapper.position.set(0, A5_CENTER_Y, BOOK_SURFACE_GAP);
     wrapper.add(model);
     wrapper.visible = false;
     const ground = createPageGround(pageNo);
