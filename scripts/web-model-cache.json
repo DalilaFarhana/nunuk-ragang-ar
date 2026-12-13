@@ -1,0 +1,53 @@
+{
+  "commit": "382222bfad010cdb55f3f763fb415e8b921630df",
+  "models": {
+    "page-01-r1.glb": {
+      "editable_sha256": "6edb397e0b0343b43eee1ca0be505a41880b164a2227d91d5dbe2417324e8499",
+      "web_gzip_sha256": "6307d5305f125c08964a9ab6cb7611ea711fa70477015e42f5d49497bb84c2f6"
+    },
+    "page-02-r1.glb": {
+      "editable_sha256": "10817e17c3cb53128ebb389c98fbd89fe73984dcd8b931fb586ae530ef387b08",
+      "web_gzip_sha256": "d1f04d14d328876af293c12f8bea4d2538d06e9f8543979853e3a60d5f7632be"
+    },
+    "page-03-r1.glb": {
+      "editable_sha256": "36765f09ddf5c5cb9cf5e380dd0c541f1f9bedd9419c265731ea468ae6285a4c",
+      "web_gzip_sha256": "c6bc40098f8adc3dbabd8b0909c6e062a5074cc6de4ba07458ccbdefb8c5bc76"
+    },
+    "page-04-r2.glb": {
+      "editable_sha256": "7898848a2a7d166a9604dc51604a71a7439c99320765563cc703c0cf92c273c7",
+      "web_gzip_sha256": "08531b42f78ead6edb9b9b890e9145ca44d119c26079ca4c18ff977c9958dc45"
+    },
+    "page-05-r1.glb": {
+      "editable_sha256": "d9bfa02c25f1b9f0e87393285aa5b4ad260a69e128c2e48aa92d83e63be1664a",
+      "web_gzip_sha256": "12828f1a2973557eb249e8f9110b6b26dce4e708143b655dd0cba740368046ee"
+    },
+    "page-06-r2.glb": {
+      "editable_sha256": "e87c9676d8ea5cb05390d64641dedfc257a3bd15e008df93930f3ce14df742a2",
+      "web_gzip_sha256": "693f9bc29cd0d1015e52785eded9d228709c3eaba2c26c5d9210f8d788b3ba0c"
+    },
+    "page-07-r1.glb": {
+      "editable_sha256": "b011de09da35a6c8451c09730b879f026ff71434ee33bd65e15fc2389b11c117",
+      "web_gzip_sha256": "6da50e60b74d164f9bde52e7d8fb1a0459b2056f4aecc4038291cd249de9627f"
+    },
+    "page-08-r1.glb": {
+      "editable_sha256": "6f276cf0f35484fdfa3ae4cc3878037c6318ef3cfd72f9ae1bc9f46d342ad416",
+      "web_gzip_sha256": "acdea4ffe6eca6cbe1db173a10de2d1d64d1008c1dfb9112ddb9e93449ad5754"
+    },
+    "page-09-r2.glb": {
+      "editable_sha256": "280c2ef2db55c95922607b0fab789eea8e43eabcd063af5e507da6acdafe21bf",
+      "web_gzip_sha256": "fad393be3d813ac807e6d65a73f2a5a5211d7e1c07f1d4cab16ade148ef949be"
+    },
+    "page-10-r2.glb": {
+      "editable_sha256": "46624d6e14495c25c38fc9b7d911f649255c6e2e11e6132842f0ba835d0af4bd",
+      "web_gzip_sha256": "c80088db7f35bda038aeef532c477c1ae3b71e9ec9a46b14f9d549806b4672d3"
+    },
+    "page-11-r1.glb": {
+      "editable_sha256": "57fdc949e2874437a4aeb06d7cdfeda1996273bf602b1aba68f67a423c2e55a7",
+      "web_gzip_sha256": "abd8b8fb5bcc2014fbd10e4d4a205abec1351d052dbcca6ca558e24555b9b44a"
+    },
+    "page-12-r1.glb": {
+      "editable_sha256": "e4888b3c669af87182eae167fb381952c983c7e6690a338bfa6d4bb911a382cd",
+      "web_gzip_sha256": "06c2540e7bcb283b6f15eb95522751983d3131290e265316d5df6214b871dcf4"
+    }
+  }
+}

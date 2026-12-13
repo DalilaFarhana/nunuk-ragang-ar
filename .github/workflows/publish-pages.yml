@@ -18,16 +18,12 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-      - name: Install model compressor
-        run: npm install --prefix "$RUNNER_TEMP/nunuk-tools" --no-audit --no-fund --save-exact @gltf-transform/cli@4.5.1
-      - name: Assemble lightweight public site
-        run: >-
-          python3 scripts/build-pages.py
-          --output "$RUNNER_TEMP/nunuk-pages"
-          --gltf-transform "$RUNNER_TEMP/nunuk-tools/node_modules/.bin/gltf-transform"
+      - name: Fetch verified lightweight model history
+        run: |
+          ref=$(python3 -c 'import json; print(json.load(open("scripts/web-model-cache.json"))["commit"])')
+          git fetch --no-tags --depth=1 origin "$ref" || echo 'Using lossless GLB compression without the historical cache.'
+      - name: Assemble lightweight public site without changing any geometry
+        run: python3 scripts/build-pages.py --output "$RUNNER_TEMP/nunuk-pages"
       - uses: actions/upload-pages-artifact@v3
         with:
           path: ${{ runner.temp }}/nunuk-pages
