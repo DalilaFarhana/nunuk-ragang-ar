@@ -65,7 +65,7 @@ const CONFIG = {
     // PAGE 1
     {
       page: 1,
-      model: "assets/models/page-01-r1.glb.gz",
+      model: "assets/models/page-01-r1.glb",
       scale: 0.5,
       position: [0, 0, 0.1],
 
@@ -88,7 +88,7 @@ const CONFIG = {
     // PAGE 2
     {
       page: 2,
-      model: "assets/models/page-02-r1.glb.gz",
+      model: "assets/models/page-02-r1.glb",
       scale: 0.5,
       position: [0, 0, 0.1],
 
@@ -111,7 +111,7 @@ const CONFIG = {
     // PAGE 3
     {
       page: 3,
-      model: "assets/models/page-03-r1.glb.gz",
+      model: "assets/models/page-03-r1.glb",
       arBaked: true,
       scale: 0.5,
       position: [0, 0, 0.1],
@@ -135,7 +135,7 @@ const CONFIG = {
     // PAGE 4
     {
       page: 4,
-      model: "assets/models/page-04-r2.glb.gz",
+      model: "assets/models/page-04-r2.glb",
       arBaked: true,
       scale: 0.5,
       position: [0, 0, 0.1],
@@ -159,7 +159,7 @@ const CONFIG = {
     // PAGE 5
     {
       page: 5,
-      model: "assets/models/page-05-r1.glb.gz",
+      model: "assets/models/page-05-r1.glb",
       arBaked: true,
       scale: 0.5,
       position: [0, 0, 0.1],
@@ -183,7 +183,7 @@ const CONFIG = {
     // PAGE 6
     {
       page: 6,
-      model: "assets/models/page-06-r2.glb.gz",
+      model: "assets/models/page-06-r2.glb",
       arBaked: true,
       scale: 0.5,
       position: [0, 0, 0.1],
@@ -207,7 +207,7 @@ const CONFIG = {
     // PAGE 7
     {
       page: 7,
-      model: "assets/models/page-07-r1.glb.gz",
+      model: "assets/models/page-07-r1.glb",
       scale: 0.5,
       position: [0, 0, 0.1],
 
@@ -230,7 +230,7 @@ const CONFIG = {
     // PAGE 8
     {
       page: 8,
-      model: "assets/models/page-08-r1.glb.gz",
+      model: "assets/models/page-08-r1.glb",
       scale: 0.5,
       position: [0, 0, 0.1],
 
@@ -253,7 +253,7 @@ const CONFIG = {
     // PAGE 9
     {
       page: 9,
-      model: "assets/models/page-09-r2.glb.gz",
+      model: "assets/models/page-09-r2.glb",
       arBaked: true,
       scale: 0.5,
       position: [0, 0, 0.1],
@@ -277,7 +277,7 @@ const CONFIG = {
     // PAGE 10
     {
       page: 10,
-      model: "assets/models/page-10-r2.glb.gz",
+      model: "assets/models/page-10-r2.glb",
       scale: 0.5,
       position: [0, 0, 0.1],
 
@@ -300,7 +300,7 @@ const CONFIG = {
     // PAGE 11
     {
       page: 11,
-      model: "assets/models/page-11-r1.glb.gz",
+      model: "assets/models/page-11-r1.glb",
       scale: 0.5,
       position: [0, 0, 0.1],
 
@@ -323,7 +323,7 @@ const CONFIG = {
     // PAGE 12
     {
       page: 12,
-      model: "assets/models/page-12-r1.glb.gz",
+      model: "assets/models/page-12-r1.glb",
       scale: 0.5,
       position: [0, 0, 0.1],
 
