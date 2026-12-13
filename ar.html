@@ -438,6 +438,12 @@ function playNarration(pageNo) {
   wantPlay = true;
   if (audio.getAttribute("src") === src) audio.currentTime = 0;
   else { audio.pause(); audio.src = src; }
+  const item = cache.get(pageNo);
+  if (item) {
+    item.storyTime = 0;
+    item.timeline?.seek(0);
+    item.fireMixer?.setTime(0);
+  }
   resumeNarration();
   updatePlayUI();
 }
@@ -462,11 +468,8 @@ const USE_LRU = constrainedScan ? 1 : 2;
 const heavyStoryPages = new Set([1,6,10,11]);
 let scanDecodeTail = Promise.resolve();
 
-// Scan Buku uses one authored pose per page; the viewer can still animate.
-const BOOK_STILL_POSE = { 2: 10, 4: 1.22, 6: 3.4, 8: 5, 9: 4 };
-// Keep the existing manual controls, but never move the scene automatically.
-let az = 0, elv = 0, zoom = 1, lastTouch = 0;
-const ZOOM_MIN = 0.45, ZOOM_MAX = 3.0;
+// Lock the scene root to its book pose. Animations run inside this root;
+// phone movement changes only the tracked camera-to-paper transform.
 // MindAR's anchor is one printed-image width. Estimate the paper size from
 // the photographed print, then use the physical A5 aspect ratio (148 × 210).
 const A5_PAGE_WIDTH = 1.38;
@@ -500,9 +503,8 @@ function applyPivot(item) {
   // Turn the animal side forward on Page 1 and the character side on Page 3.
   // Apply these starting angles in book coordinates, before the live anchor transform.
   const homeAz = defaultBookAngle(item.pageNo);
-  item.wrapper.rotation.set(Math.PI / 2 + elv * Math.PI / 180, (homeAz + az) * Math.PI / 180, 0);
-  // The paper, not the viewport, sets the starting scale on every device.
-  item.wrapper.scale.setScalar(zoom);
+  item.wrapper.rotation.set(Math.PI / 2, homeAz * Math.PI / 180, 0);
+  item.wrapper.scale.setScalar(1);
 }
 
 let gltfLoader = null;
@@ -655,7 +657,7 @@ function loadPageModel(pageNo) {
     });
     normalizeModel(model, pageNo);
 
-    const wrapper = new THREE.Group();         // 手势旋转 / 缩放
+    const wrapper = new THREE.Group(); // Fixed A5 placement, independent of animated model nodes.
     wrapper.position.set(0, A5_CENTER_Y, BOOK_SURFACE_GAP);
     wrapper.add(model);
     wrapper.visible = false;
@@ -667,19 +669,14 @@ function loadPageModel(pageNo) {
     const fireMixer = fire ? new THREE.AnimationMixer(model) : null;
     if (fireMixer) {
       fireMixer.clipAction(fire).play();
-      fireMixer.setTime(Math.min(0.8, fire.duration * 0.35));
+      fireMixer.update(0);
     }
     const exportedClips = authored.filter(c => c !== fire);
     const clips = pageNo === 3 && !pageData.arBaked ? selectPage3Clips(exportedClips) : exportedClips;
-    if (CONFIG.animClip >= 0) {
-      // Evaluate one frame before revealing the model. Neither mixer advances
-      // after this point, while camera tracking and narration continue normally.
-      const timeline = createStoryTimeline(mixer, clips, {
-        page: pageNo, baked: pageData.arBaked, speed: CONFIG.animSpeed
-      });
-      timeline.seek(Math.min(BOOK_STILL_POSE[pageNo] ?? 0, timeline.duration * 0.95));
-    }
-    const item = { pageNo, wrapper, model, mixer, fireMixer };
+    const timeline = CONFIG.animClip >= 0 ? createStoryTimeline(mixer, clips, {
+      page: pageNo, baked: pageData.arBaked, speed: CONFIG.animSpeed
+    }) : null;
+    const item = { pageNo, wrapper, model, mixer, fireMixer, timeline, storyTime: 0 };
 
     cache.set(pageNo, item);
     trimCache(pageNo);
@@ -738,8 +735,8 @@ function updateAnchorPoses() {
   }
 }
 
+function currentPivot() { return cache.get(shownPage) || null; }
 function resetView(item) {
-  az = 0; elv = 0; zoom = 1;
   applyPivot(item);
 }
 
@@ -1103,8 +1100,20 @@ async function startAR() {
 
       renderer.setAnimationLoop(() => {
         updateAnchorPoses();
-
         if (graphicsInterrupted) return;
+
+        const item = cache.get(shownPage);
+        if (item?.wrapper.visible && narrationPage === shownPage && captionPage === shownPage) {
+          // Audio supplies the story clock. Neither the fixed A5 wrapper nor
+          // the tracked parent is touched by the character/fire animations.
+          const time = audio.currentTime;
+          if (Number.isFinite(time) && time !== item.storyTime) {
+            item.storyTime = time;
+            item.timeline?.seek(time, audio.ended);
+            item.fireMixer?.setTime(time);
+          }
+        }
+
         try { renderer.render(scene, camera); }
         catch (error) {
           if (renderer.getContext().isContextLost() || /shaderSource|WebGLShader|get(?:Program|Shader)InfoLog/i.test(String(error))) {
@@ -1181,76 +1190,7 @@ async function startAR() {
   }
 }
 
-// Gestures
-const stage = $("ar-container");
-const pointers = new Map();
-let pinchStart = 0, zoomStart = 1, dragPrev = null;
-
-function currentPivot() { return cache.get(shownPage) || null; }
-function spread() {
-  const a = [...pointers.values()];
-  if (a.length < 2) return 0;
-  return Math.hypot(a[0].x - a[1].x, a[0].y - a[1].y);
-}
-function onUI(e) {
-  const t = e.target;
-  return !!(t && t.closest && t.closest("#topbar, #controls, #hint, .viewfinder, .sheet, button, select, a"));
-}
-
-stage.addEventListener("pointerdown", e => {
-  if (onUI(e)) return;
-  const item = currentPivot();
-  if (!item) return;
-  pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-  if (pointers.size === 2) { pinchStart = spread(); zoomStart = zoom; }
-  dragPrev = { x: e.clientX, y: e.clientY };
-  lastTouch = performance.now();
-  try { stage.setPointerCapture(e.pointerId); } catch (_) {}
-});
-
-stage.addEventListener("pointermove", e => {
-  const item = currentPivot();
-  if (!item || !pointers.has(e.pointerId)) return;
-  pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-  lastTouch = performance.now();
-
-  if (pointers.size >= 2) {
-    const d = spread();
-    if (pinchStart > 0 && d > 0) {
-      zoom = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, zoomStart * (d / pinchStart)));
-      applyPivot(item);
-    }
-    return;
-  }
-  if (dragPrev) {
-    az += (e.clientX - dragPrev.x) * 0.32;
-    elv += (e.clientY - dragPrev.y) * 0.22;
-    elv = Math.max(-60, Math.min(60, elv));
-    dragPrev = { x: e.clientX, y: e.clientY };
-    applyPivot(item);
-  }
-  if (e.cancelable) e.preventDefault();
-}, { passive: false });
-
-function pointerUp(e) {
-  pointers.delete(e.pointerId);
-  if (pointers.size < 2) pinchStart = 0;
-  if (pointers.size === 0) dragPrev = null;
-  lastTouch = performance.now();
-}
-stage.addEventListener("pointerup", pointerUp);
-stage.addEventListener("pointercancel", pointerUp);
-stage.addEventListener("pointerleave", pointerUp);
-
-stage.addEventListener("wheel", e => {
-  const item = currentPivot();
-  if (!item) return;
-  e.preventDefault();
-  zoom = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, zoom * (1 - Math.sign(e.deltaY) * 0.08)));
-  applyPivot(item);
-  lastTouch = performance.now();
-}, { passive: false });
-
+// Touch gestures do not rotate or resize the Scan Buku model off the paper.
 // Control Bar
 ["play", "pause", "ended"].forEach(ev => audio.addEventListener(ev, updatePlayUI));
 audio.addEventListener("ended", () => { if (narrationPage != null) wantPlay = false; });
@@ -1323,7 +1263,7 @@ if (params.get("debug") === "1") {
     const v = document.querySelector("#ar-container video");
     let out = "found " + (activePage || "-") + "  video " + (v ? v.videoWidth + "x" + v.videoHeight : "-");
     const item = currentPivot();
-    if (item) out += "\nclips " + item.clips.length + " zoom " + zoom.toFixed(2);
+    if (item) out += "\nA5 locked · animation " + item.storyTime.toFixed(2) + " s";
     if (renderer) out += "\npixel ratio " + renderer.getPixelRatio() + " textures " + renderer.info.memory.textures;
     out += "\n" + (lowMemoryAR ? "iOS memory mode" : "standard mode");
     dbgEl.textContent = out;
