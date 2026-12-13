@@ -135,7 +135,8 @@ const CONFIG = {
     // PAGE 4
     {
       page: 4,
-      model: "assets/models/page-04-r1.glb.gz",
+      model: "assets/models/page-04-r2.glb.gz",
+      arBaked: true,
       scale: 0.5,
       position: [0, 0, 0.1],
 
@@ -182,7 +183,7 @@ const CONFIG = {
     // PAGE 6
     {
       page: 6,
-      model: "assets/models/page-06-r1.glb.gz",
+      model: "assets/models/page-06-r2.glb.gz",
       arBaked: true,
       scale: 0.5,
       position: [0, 0, 0.1],
@@ -252,7 +253,8 @@ const CONFIG = {
     // PAGE 9
     {
       page: 9,
-      model: "assets/models/page-09-r1.glb.gz",
+      model: "assets/models/page-09-r2.glb.gz",
+      arBaked: true,
       scale: 0.5,
       position: [0, 0, 0.1],
 
@@ -275,7 +277,7 @@ const CONFIG = {
     // PAGE 10
     {
       page: 10,
-      model: "assets/models/page-10-r1.glb.gz",
+      model: "assets/models/page-10-r2.glb.gz",
       scale: 0.5,
       position: [0, 0, 0.1],
 
