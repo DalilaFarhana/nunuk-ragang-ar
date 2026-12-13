@@ -273,7 +273,7 @@
 <script type="module">
 import { setupStoryLighting, prepareStoryModel } from "./scripts/lighting.js";
 import { getStoryBounds } from "./scripts/model-bounds.js";
-import { startStorySequence } from "./scripts/story-sequence.js";
+import { createStoryTimeline } from "./scripts/story-sequence.js?v=narasi1";
 import { fetchStoryModel } from "./scripts/story-loader.js";
 import { GLTFLoader } from "./libs/three.js-r132/examples/jsm/loaders/GLTFLoader.js";
 import { MeshoptDecoder } from "./libs/three.js-r132/examples/jsm/libs/meshopt_decoder.module.js";
@@ -427,7 +427,7 @@ function unlockNarration() {
 }
 
 function resumeNarration() {
-  if (!wantPlay || muted || !captionPage || captionPage !== activePage || narrationPage !== captionPage) return;
+  if (!wantPlay || audio.ended || !captionPage || captionPage !== activePage || narrationPage !== captionPage) return;
   audio.play().catch(() => {});
 }
 
@@ -439,6 +439,12 @@ function playNarration(pageNo) {
   wantPlay = true;
   if (audio.getAttribute("src") === src) audio.currentTime = 0;
   else { audio.pause(); audio.src = src; }
+  const item = cache.get(pageNo);
+  if (item) {
+    item.storyTime = 0;
+    item.timeline?.seek(0);
+    item.fireMixer?.setTime(0);
+  }
   resumeNarration();
   updatePlayUI();
 }
@@ -657,14 +663,7 @@ function loadPageModel(pageNo) {
     }
     const exportedClips = authored.filter(c => c !== fire);
     const clips = pageNo === 3 && !pageData.arBaked ? selectPage3Clips(exportedClips) : exportedClips;
-    const speed = CONFIG.animSpeed || 1;
-    clips.forEach(c => {
-      const a = mixer.clipAction(c);
-      a.loop = THREE.LoopRepeat;
-      a.timeScale = speed;
-    });
-
-    const item = { pageNo, wrapper, model, mixer, fireMixer, clips, life: null };
+    const item = { pageNo, wrapper, model, mixer, fireMixer, clips, life: null, timeline: null, storyTime: 0 };
 
     // Lifelike Effects Layer: Gentle Leaf Swaying / Breathing Animation / Floating Dust (Distributed Within the Page Coordinate System)
     if (window.NRLife && localBounds) {
@@ -720,26 +719,16 @@ function showItem(pageNo, restartScene = false) {
   if (!item) return;
   item.wrapper.visible = true;
   lighting.setPage(pageNo);
-  if (CONFIG.animClip < 0) return;
-  if ((pageNo === 2 || pageNo === 11 || CONFIG.pages[pageNo - 1]?.arBaked) && item.clips.length === 1) {
-    if (!item.bakedStoryAction) {
-      const action = item.mixer.clipAction(item.clips[0]).setLoop(THREE.LoopOnce, 1);
-      action.setEffectiveTimeScale(1);
-      action.clampWhenFinished = true;
-      item.bakedStoryAction = action;
-      restartScene = true;
-    }
-    if (restartScene) { item.bakedStoryAction.reset().play(); item.mixer.update(0); }
-    return;
+  if (CONFIG.animClip >= 0 && !item.timeline) {
+    item.timeline = createStoryTimeline(item.mixer, item.clips, {
+      page: pageNo, baked: CONFIG.pages[pageNo - 1]?.arBaked, speed: CONFIG.animSpeed
+    });
   }
-  if (item.storySequence === undefined) {
-    item.storySequence = startStorySequence(THREE, item.mixer, item.clips, CONFIG.animSpeed || 1, true);
+  if (restartScene && narrationPage !== pageNo) {
+    item.storyTime = 0;
+    item.timeline?.seek(0);
+    item.fireMixer?.setTime(0);
   }
-  if (item.storySequence) return;
-  item.clips.forEach(c => {
-    const a = item.mixer.clipAction(c);
-    if (!a.isRunning()) a.reset().play();
-  });
 }
 
 // Recognition
@@ -1124,21 +1113,21 @@ async function startAR() {
         anchor.onTargetLost = () => onLost(i);
       });
 
-      const clock = new THREE.Clock();
       renderer.setAnimationLoop(() => {
-        const dt = clock.getDelta();
-        const el = clock.elapsedTime;
         updateAnchorPoses();
 
-        cache.forEach(it => {
-          if (!it.wrapper.visible) return;
-          // Start the authored timeline only after its first visible frame.
-          // A slow upload or a stalled tab must not skip the opening action.
-          const elapsed = it.bakedStoryAction ? (captionPage === shownPage ? Math.min(dt, 0.12) : 0) : dt;
-          if (it.mixer) it.mixer.update(elapsed);
-          if (it.fireMixer) it.fireMixer.update(Math.min(dt, 0.12));
-          if (it.life) it.life.update(dt, el);
-        });
+        const it = cache.get(shownPage);
+        if (it?.wrapper.visible && narrationPage === shownPage && captionPage === shownPage) {
+          // If narration is paused, buffering or finished, its clock no longer advances.
+          const time = audio.currentTime;
+          if (Number.isFinite(time) && time !== it.storyTime) {
+            const elapsed = Math.max(0, time - it.storyTime);
+            it.storyTime = time;
+            it.timeline?.seek(time, audio.ended);
+            it.fireMixer?.setTime(time);
+            it.life?.update(elapsed, time);
+          }
+        }
         if (graphicsInterrupted) return;
         try { renderer.render(scene, camera); }
         catch (error) {
@@ -1288,6 +1277,7 @@ stage.addEventListener("wheel", e => {
 
 // Control Bar
 ["play", "pause", "ended"].forEach(ev => audio.addEventListener(ev, updatePlayUI));
+audio.addEventListener("ended", () => { if (narrationPage != null) wantPlay = false; });
 
 document.addEventListener("pointerdown", event => {
   if (!event.target.closest?.("button, a") && audio.paused) resumeNarration();
@@ -1302,7 +1292,6 @@ $("playBtn").onclick = () => {
 };
 $("replayBtn").onclick = () => {
   if (!activePage || captionPage !== activePage) return;
-  cache.get(activePage)?.bakedStoryAction?.reset().play();
   playNarration(activePage);
 };
 $("resetBtn").onclick = () => resetView(currentPivot());
@@ -1311,7 +1300,6 @@ $("muteBtn").onclick = () => {
   $("muteBtn").setAttribute("aria-pressed", muted);
   $("muteOn").style.display = muted ? "none" : "";
   $("muteOff").style.display = muted ? "" : "none";
-  if (!muted && audio.paused) resumeNarration();
 };
 $("retryBtn").onclick = () => manualCameraRetry ? location.reload() : startAR();
 $("startBtn").onclick = startAR;

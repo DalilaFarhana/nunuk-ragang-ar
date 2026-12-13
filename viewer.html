@@ -95,7 +95,7 @@
 <script type="module">
 import { setupStoryLighting, prepareStoryModel } from "./scripts/lighting.js";
 import { getStoryBounds } from "./scripts/model-bounds.js";
-import { startStorySequence } from "./scripts/story-sequence.js";
+import { createStoryTimeline } from "./scripts/story-sequence.js?v=narasi1";
 import { fetchStoryModel } from "./scripts/story-loader.js";
 import * as THREE from "./libs/three.js-r132/build/three.module.js";
 import { GLTFLoader } from "./libs/three.js-r132/examples/jsm/loaders/GLTFLoader.js";
@@ -215,16 +215,9 @@ function setupActions(p) {
   if (!currentObj || !activeClips.length || CONFIG.animClip < 0) return;
   if (mixer) { mixer.stopAllAction(); mixer.uncacheRoot(currentObj); }
   mixer = new THREE.AnimationMixer(currentObj);
-  const speed = CONFIG.animSpeed || 1;
-  if ((p.page === 2 || p.page === 11 || p.arBaked) && activeClips.length === 1) {
-    const action = mixer.clipAction(activeClips[0]).setLoop(THREE.LoopOnce,1);
-    action.setEffectiveTimeScale(1);
-    action.clampWhenFinished = true;
-    action.play();
-  } else if (!startStorySequence(THREE,mixer,activeClips,speed,true)) {
-    activeClips.forEach(c => mixer.clipAction(c).setLoop(THREE.LoopRepeat,Infinity).setEffectiveTimeScale(speed).play());
-  }
-  mixer.update(0);
+  storyTimeline = createStoryTimeline(mixer, activeClips, {
+    page: p.page, baked: p.arBaked, speed: CONFIG.animSpeed
+  });
 }
 
 //Three.js Scenes
@@ -290,7 +283,7 @@ if (/iPhone|iPad|iPod|Android/.test(navigator.userAgent) || (navigator.platform 
   });
 }
 
-let currentObj = null, mixer = null, fireMixer = null, life = null, framedSize = null, page2Preview = null;
+let currentObj = null, mixer = null, storyTimeline = null, fireMixer = null, life = null, framedSize = null, page2Preview = null;
 // The original archive did not include the experimental preview module.
 const createPage2Sequence = null, previewPage2Sequence = false;
 let previewPlaying = true, previewPanel, previewRange, previewClock, previewPlay;
@@ -478,13 +471,13 @@ let lastTick = performance.now();
 function animLoop(now) {
   const dt = Math.min((now - lastTick) / 1000, 0.12);
   lastTick = now;
-  if (fireMixer) fireMixer.update(dt);
   const timed = playing || (finished && storyTime < audio.currentTime);
   const elapsed = timed ? (audio.getAttribute('src') ? Math.max(0,audio.currentTime - storyTime) : dt) : 0;
   if (elapsed > 0) {
     needsSceneDraw = true;
     storyTime += elapsed;
-    if (!page2Preview) mixer?.update(elapsed);
+    if (!page2Preview) storyTimeline?.seek(storyTime, finished || audio.ended);
+    fireMixer?.setTime(storyTime);
     life?.update(elapsed, storyTime);
   }
   const progress = audio.duration > 0 ? 100 * audio.currentTime / audio.duration : 0;
@@ -497,7 +490,7 @@ function animLoop(now) {
     previewPlay.textContent = previewPlaying ? 'Jeda babak' : 'Mainkan babak';
   }
   if (returning) stepHome(dt);
-  if (needsSceneDraw || fireMixer || page2Preview) {
+  if (needsSceneDraw || page2Preview) {
     needsSceneDraw = false;
     renderer.render(scene, camera);
   }
@@ -570,6 +563,7 @@ function disposeCurrent() {
   page2Preview = null;
   if (previewPanel) previewPanel.style.display = "none";
   if (mixer) { mixer.stopAllAction(); mixer = null; }
+  storyTimeline = null;
   if (fireMixer) { fireMixer.stopAllAction(); fireMixer.uncacheRoot(currentObj); fireMixer = null; }
   if (life) {
     if (life.points) {
@@ -753,6 +747,7 @@ playBtn.onclick = async () => {
     storyTime = 0;
     if (audio.getAttribute('src')) audio.currentTime = 0;
     setupActions(CONFIG.pages[page-1]);
+    fireMixer?.setTime(0);
     needsSceneDraw = true;
     finished = false;
   }
