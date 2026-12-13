@@ -267,7 +267,6 @@
 <audio id="narration" preload="none"></audio>
 
 <script src="scripts/config.js?v=pages46910-r2"></script>
-<script src="scripts/life.js?v=fast1"></script>
 <script src="./libs/mindar/mindar-image-three.prod.js?v=start2"></script>
 
 <script type="module">
@@ -439,12 +438,6 @@ function playNarration(pageNo) {
   wantPlay = true;
   if (audio.getAttribute("src") === src) audio.currentTime = 0;
   else { audio.pause(); audio.src = src; }
-  const item = cache.get(pageNo);
-  if (item) {
-    item.storyTime = 0;
-    item.timeline?.seek(0);
-    item.fireMixer?.setTime(0);
-  }
   resumeNarration();
   updatePlayUI();
 }
@@ -469,7 +462,9 @@ const USE_LRU = constrainedScan ? 1 : 2;
 const heavyStoryPages = new Set([1,6,10,11]);
 let scanDecodeTail = Promise.resolve();
 
-// Gestures: Rotate Around the Model + Pinch-to-Zoom
+// Scan Buku uses one authored pose per page; the viewer can still animate.
+const BOOK_STILL_POSE = { 2: 10, 4: 1.22, 6: 3.4, 8: 5, 9: 4 };
+// Keep the existing manual controls, but never move the scene automatically.
 let az = 0, elv = 0, zoom = 1, lastTouch = 0;
 const ZOOM_MIN = 0.45, ZOOM_MAX = 3.0;
 // MindAR's anchor is one printed-image width. Estimate the paper size from
@@ -569,14 +564,6 @@ function disposeItem(item) {
   try {
     if (item.mixer) { item.mixer.stopAllAction(); item.mixer.uncacheRoot(item.model); }
     if (item.fireMixer) { item.fireMixer.stopAllAction(); item.fireMixer.uncacheRoot(item.model); }
-    if (item.life && item.life.points) {
-      item.life.points.geometry.dispose();
-      if (item.life.points.material) {
-        item.life.points.material.map && item.life.points.material.map.dispose();
-        item.life.points.material.dispose();
-      }
-      item.life = null;
-    }
     item.wrapper.parent && item.wrapper.parent.remove(item.wrapper);
     const resources = new Set(), images = new Set();
     item.model.traverse(o => {
@@ -666,7 +653,7 @@ function loadPageModel(pageNo) {
     if (pageNo === 1 || pageNo === 3 || pageNo === 7 || pageNo === 11 || pageData.arBaked) model.traverse(node => {
       if (node.isSkinnedMesh) node.frustumCulled = false;
     });
-    const localBounds = normalizeModel(model, pageNo);
+    normalizeModel(model, pageNo);
 
     const wrapper = new THREE.Group();         // 手势旋转 / 缩放
     wrapper.position.set(0, A5_CENTER_Y, BOOK_SURFACE_GAP);
@@ -679,27 +666,20 @@ function loadPageModel(pageNo) {
     const fire = pageNo === 11 && authored.find(c => c.name === 'P11 Api Unggun');
     const fireMixer = fire ? new THREE.AnimationMixer(model) : null;
     if (fireMixer) {
-      fireMixer.clipAction(fire).setLoop(THREE.LoopRepeat, Infinity).play();
-      fireMixer.update(0);
+      fireMixer.clipAction(fire).play();
+      fireMixer.setTime(Math.min(0.8, fire.duration * 0.35));
     }
     const exportedClips = authored.filter(c => c !== fire);
     const clips = pageNo === 3 && !pageData.arBaked ? selectPage3Clips(exportedClips) : exportedClips;
-    const item = { pageNo, wrapper, model, mixer, fireMixer, clips, life: null, timeline: null, storyTime: 0 };
-
-    // Lifelike Effects Layer: Gentle Leaf Swaying / Breathing Animation / Floating Dust (Distributed Within the Page Coordinate System)
-    if (window.NRLife && localBounds) {
-      const sz2 = localBounds.getSize(new THREE.Vector3());
-      const c2 = localBounds.getCenter(new THREE.Vector3());
-      item.life = window.NRLife.attach(THREE, wrapper, {
-        radius: Math.max(sz2.x, sz2.z) * 0.55,
-        height: sz2.y * 1.15,
-        count: 36,
-        animatedNames: window.NRLife.animatedNamesOf(clips)
+    if (CONFIG.animClip >= 0) {
+      // Evaluate one frame before revealing the model. Neither mixer advances
+      // after this point, while camera tracking and narration continue normally.
+      const timeline = createStoryTimeline(mixer, clips, {
+        page: pageNo, baked: pageData.arBaked, speed: CONFIG.animSpeed
       });
-      if (item.life.points) {
-        item.life.points.position.set(c2.x, localBounds.min.y, c2.z);
-      }
+      timeline.seek(Math.min(BOOK_STILL_POSE[pageNo] ?? 0, timeline.duration * 0.95));
     }
+    const item = { pageNo, wrapper, model, mixer, fireMixer };
 
     cache.set(pageNo, item);
     trimCache(pageNo);
@@ -734,22 +714,9 @@ function selectPage3Clips(clips) {
   return selected.length === sceneActions.length ? selected : clips.slice(0, 1);
 }
 
-function showItem(pageNo, restartScene = false) {
+function showItem(pageNo) {
   cache.forEach((it, key) => { it.wrapper.visible = (key === pageNo); });
-  const item = cache.get(pageNo);
-  if (!item) return;
-  item.wrapper.visible = true;
-  lighting.setPage(pageNo);
-  if (CONFIG.animClip >= 0 && !item.timeline) {
-    item.timeline = createStoryTimeline(item.mixer, item.clips, {
-      page: pageNo, baked: CONFIG.pages[pageNo - 1]?.arBaked, speed: CONFIG.animSpeed
-    });
-  }
-  if (restartScene && narrationPage !== pageNo) {
-    item.storyTime = 0;
-    item.timeline?.seek(0);
-    item.fireMixer?.setTime(0);
-  }
+  if (cache.has(pageNo)) lighting.setPage(pageNo);
 }
 
 // Recognition
@@ -828,7 +795,7 @@ async function onFound(ai) {
   shownPage = pageNo;
   wasHidden = false;
   applyPivot(item);
-  showItem(pageNo, restartScene);
+  showItem(pageNo);
   trimCache(pageNo);
 }
 
@@ -1137,18 +1104,6 @@ async function startAR() {
       renderer.setAnimationLoop(() => {
         updateAnchorPoses();
 
-        const it = cache.get(shownPage);
-        if (it?.wrapper.visible && narrationPage === shownPage && captionPage === shownPage) {
-          // If narration is paused, buffering or finished, its clock no longer advances.
-          const time = audio.currentTime;
-          if (Number.isFinite(time) && time !== it.storyTime) {
-            const elapsed = Math.max(0, time - it.storyTime);
-            it.storyTime = time;
-            it.timeline?.seek(time, audio.ended);
-            it.fireMixer?.setTime(time);
-            it.life?.update(elapsed, time);
-          }
-        }
         if (graphicsInterrupted) return;
         try { renderer.render(scene, camera); }
         catch (error) {
