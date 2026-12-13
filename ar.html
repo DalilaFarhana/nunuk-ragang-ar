@@ -472,6 +472,11 @@ let scanDecodeTail = Promise.resolve();
 // Gestures: Rotate Around the Model + Pinch-to-Zoom
 let az = 0, elv = 0, zoom = 1, lastTouch = 0;
 const ZOOM_MIN = 0.45, ZOOM_MAX = 3.0;
+// All 12 compiled book targets cover the printed artwork and text (902 × 1280).
+// MindAR's anchor has width 1 and height in the same units.
+const BOOK_PAGE_HEIGHT = 1280 / 902;
+const BOOK_SURFACE_GAP = 0.008;
+const defaultBookAngle = pageNo => pageNo === 1 ? -135 : pageNo === 3 ? -150 : 0;
 
 // The model is strictly aligned with the book page: its orientation is entirely determined by the target pose calculated by MindAR.
 // The model follows the tilt of the phone or book accordingly (without applying additional gyroscope-based tilt).
@@ -482,13 +487,10 @@ function applyPivot(item) {
   // The story models are Y-up; stand their bases parallel to the page.
   // Turn the animal side forward on Page 1 and the character side on Page 3.
   // Apply these starting angles in book coordinates, before the live anchor transform.
-  const homeAz = item.pageNo === 1 ? -135 : item.pageNo === 3 ? -150 : 0;
+  const homeAz = defaultBookAngle(item.pageNo);
   item.wrapper.rotation.set(Math.PI / 2 + elv * Math.PI / 180, (homeAz + az) * Math.PI / 180, 0);
-  const view = $("ar-container");
-  const aspect = view.clientWidth / Math.max(1, view.clientHeight);
-  // Keep more of the model in view on a narrow phone without moving its anchor.
-  const viewportScale = aspect >= 1 ? 1 : Math.min(1, Math.max(0.61, 0.40 + 0.56 * aspect));
-  item.wrapper.scale.setScalar(zoom * viewportScale);
+  // The paper, not the viewport, sets the starting scale on every device.
+  item.wrapper.scale.setScalar(zoom);
 }
 
 let gltfLoader = null;
@@ -525,15 +527,20 @@ function getLoader() {
   return gltfLoader;
 }
 
-// Normalize the model based on its bounding box to a fixed proportion of the book page width, ensuring consistent model sizes across all pages.
-function normalizeModel(model, pageData) {
+// Fit the model footprint on the paper. Ignore tree/character height when
+// computing scale, and preserve the model's proportions and starting angle.
+function normalizeModel(model, pageNo) {
   const box = getStoryBounds(THREE, model);
   if (box.isEmpty()) return null;
   const size = box.getSize(new THREE.Vector3());
   const center = box.getCenter(new THREE.Vector3());
-  const maxDim = Math.max(size.x, size.y, size.z) || 1;
-  // config.scale = 0.5 When the model's longest dimension is approximately equal to. 0.9 the width of the target image.
-  const s = (0.9 / maxDim) * (pageData.scale / 0.5);
+  const angle = defaultBookAngle(pageNo) * Math.PI / 180;
+  const c = Math.abs(Math.cos(angle)), a = Math.abs(Math.sin(angle));
+  const width = c * size.x + a * size.z;
+  const depth = a * size.x + c * size.z;
+  const s = width > 1e-6 && depth > 1e-6
+    ? Math.min(1.08 / width, BOOK_PAGE_HEIGHT / depth)
+    : 1 / (Math.max(size.x, size.y, size.z) || 1);
   model.scale.setScalar(s);
   // Center the model horizontally; vertically align the bottom of the model with the book page plane (previously, it was aligned using the geometric center).
   // Half of the model would extend below the page, making it appear misaligned and "not centered."
@@ -543,9 +550,29 @@ function normalizeModel(model, pageData) {
   return box;
 }
 
+// A flat, opaque continuation of the terrain masks the printed corners when
+// the original model has a round or rotated footprint. It stays on the paper
+// when the user rotates or zooms the scene above it.
+function createPageGround(pageNo) {
+  const tones = [0xaaa16e, 0xb6bd80, 0xaaa16e, 0xbdb480, 0xb5b477, 0xb0a37f,
+    0xb6a478, 0xa9af74, 0xb6ab77, 0xaeb276, 0x9ba96e, 0xaeb584];
+  const ground = new THREE.Mesh(
+    new THREE.PlaneGeometry(1.008, BOOK_PAGE_HEIGHT + 0.008),
+    new THREE.MeshBasicMaterial({ color: tones[pageNo - 1], toneMapped: false })
+  );
+  ground.position.z = BOOK_SURFACE_GAP / 3;
+  ground.visible = false;
+  return ground;
+}
+
 function disposeItem(item) {
   if (!item) return;
   try {
+    if (item.ground) {
+      item.ground.removeFromParent();
+      item.ground.geometry.dispose();
+      item.ground.material.dispose();
+    }
     if (item.mixer) { item.mixer.stopAllAction(); item.mixer.uncacheRoot(item.model); }
     if (item.fireMixer) { item.fireMixer.stopAllAction(); item.fireMixer.uncacheRoot(item.model); }
     if (item.life && item.life.points) {
@@ -645,13 +672,14 @@ function loadPageModel(pageNo) {
     if (pageNo === 1 || pageNo === 3 || pageNo === 7 || pageNo === 11 || pageData.arBaked) model.traverse(node => {
       if (node.isSkinnedMesh) node.frustumCulled = false;
     });
-    const localBounds = normalizeModel(model, pageData);
+    const localBounds = normalizeModel(model, pageNo);
 
     const wrapper = new THREE.Group();         // 手势旋转 / 缩放
-    wrapper.position.set(...pageData.position);
+    wrapper.position.set(0, 0, BOOK_SURFACE_GAP);
     wrapper.add(model);
     wrapper.visible = false;
-    anchor.presentation.add(wrapper);
+    const ground = createPageGround(pageNo);
+    anchor.presentation.add(ground, wrapper);
 
     const mixer = new THREE.AnimationMixer(model);
     const authored = gltf.animations || [];
@@ -663,7 +691,7 @@ function loadPageModel(pageNo) {
     }
     const exportedClips = authored.filter(c => c !== fire);
     const clips = pageNo === 3 && !pageData.arBaked ? selectPage3Clips(exportedClips) : exportedClips;
-    const item = { pageNo, wrapper, model, mixer, fireMixer, clips, life: null, timeline: null, storyTime: 0 };
+    const item = { pageNo, wrapper, ground, model, mixer, fireMixer, clips, life: null, timeline: null, storyTime: 0 };
 
     // Lifelike Effects Layer: Gentle Leaf Swaying / Breathing Animation / Floating Dust (Distributed Within the Page Coordinate System)
     if (window.NRLife && localBounds) {
@@ -1115,6 +1143,7 @@ async function startAR() {
 
       renderer.setAnimationLoop(() => {
         updateAnchorPoses();
+        cache.forEach(it => { it.ground.visible = it.wrapper.visible; });
 
         const it = cache.get(shownPage);
         if (it?.wrapper.visible && narrationPage === shownPage && captionPage === shownPage) {
