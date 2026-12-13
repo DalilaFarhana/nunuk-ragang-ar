@@ -1,0 +1,23 @@
+/* Buku yang membuka pembaca cerita di bahagian Sinopsis. */
+.story-book-open{display:grid;justify-items:center;gap:18px;width:min(100%,330px);margin:22px auto 0;padding:8px 18px 12px;border:0;background:none;color:var(--cream,#fff0d0);font:inherit;cursor:pointer}
+.story-book-cover{position:relative;display:block;width:min(100%,242px);aspect-ratio:472 / 667;isolation:isolate;transform:perspective(1000px) rotateY(-13deg) rotateX(3deg) rotateZ(-3deg);transition:transform .25s ease;filter:drop-shadow(7px 14px 16px #111a)}
+.story-book-cover::before{content:"";position:absolute;z-index:-1;inset:5px -13px 3px 2px;border:1px solid #af995f;border-radius:5px 12px 12px 4px;background:repeating-linear-gradient(90deg,#f6e2b5 0 2px,#c5ac77 2px 3px);transform:skewY(1deg)}
+.story-book-cover::after{content:"";position:absolute;inset:0 auto 0 0;width:7%;border-radius:5px 0 0 5px;pointer-events:none;background:linear-gradient(90deg,#202d18b0,#fff3 45%,#1112 75%,transparent)}
+.story-book-cover img{display:block;width:100%;height:100%;object-fit:contain;border-radius:5px 9px 9px 4px;box-shadow:0 0 0 1px #d5bd7d80}
+.story-book-open:hover .story-book-cover,.story-book-open:focus-visible .story-book-cover{transform:perspective(1000px) rotateY(-4deg) translateY(-5px)}
+.story-book-cta{display:inline-flex;gap:8px;align-items:center;border:1px solid #e9b548aa;border-radius:999px;padding:10px 18px;background:#282618;font-weight:700;font-size:.94rem}
+.story-book-dialog{box-sizing:border-box;width:min(740px,calc(100% - 18px));max-width:none;max-height:calc(100% - 18px);margin:auto;padding:clamp(10px,2vw,18px);border:1px solid #d6ae565e;border-radius:18px;background:#171d16;color:#fff0d0;box-shadow:0 18px 90px #000a;overflow:auto;overscroll-behavior:contain}
+.story-book-dialog::backdrop{background:#0c120edd;backdrop-filter:blur(5px)}
+.story-book-head,.story-book-controls{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.story-book-head h2{margin:0;text-align:left;color:inherit;font:700 clamp(16px,3.5vw,23px)/1.2 Georgia,serif}
+.story-book-dialog button{min-height:42px;min-width:42px;border-radius:999px;border:1px solid #d6ae5680;padding:5px 13px;background:#302e1b;color:inherit;font:inherit;cursor:pointer}
+.story-book-dialog button:disabled{opacity:.40;cursor:default}
+.story-book-controls button{font-weight:700;font-size:1.3rem;padding:2px 16px}
+.story-book-viewport{position:relative;display:grid;place-items:center;width:100%;height:min(71vh,660px);height:min(71dvh,660px);margin:8px 0;touch-action:pan-y;isolation:isolate}
+.story-book-page{position:relative;max-width:100%;height:100%;margin:auto;aspect-ratio:472 / 667;perspective:1300px}
+.story-book-page img{position:absolute;inset:0;display:block;width:100%;height:100%;object-fit:contain;user-select:none;-webkit-user-drag:none}
+.story-book-page .story-book-leaf{transform-origin:left center;backface-visibility:hidden;pointer-events:none;filter:drop-shadow(3px 0 4px #0008)}
+.story-book-dialog [hidden]{display:none}
+.story-book-status{font:700 .91rem/1.2 system-ui,sans-serif;text-align:center}
+@media (max-height:480px){.story-book-viewport{height:63vh;height:63dvh}}
+@media (prefers-reduced-motion:reduce){.story-book-cover{transition:none}}

@@ -10,7 +10,7 @@
        line-height:1.6;font-size:1rem;overflow-x:hidden;
        background:linear-gradient(180deg,#2b2312 0%,#16281b 18%,var(--bg) 46%,var(--bg) 100%)}
 
-  /* 背景：模糊封面 + 三层山峦 + 雾气 + 光斑 */
+  /* Latar belakang: Kulit buku yang dikaburkan + tiga lapisan gunung + kabus + kesan cahaya. */
   #bg-art{position:fixed;inset:-12%;z-index:-2;background:url('../assets/pages/cover.jpg?v=2') center/cover no-repeat;
           filter:blur(30px) saturate(1.15);opacity:.26;transform:scale(1.12)}
   .m-layer{position:fixed;left:0;right:0;bottom:0;pointer-events:none;will-change:transform}
@@ -30,7 +30,7 @@
       radial-gradient(600px 380px at 30% 30%, rgba(246,207,118,.06), transparent 60%),
       linear-gradient(180deg, var(--tintA, rgba(58,40,20,.55)), var(--tintB, rgba(10,24,16,.90)) 30%, var(--tintC, rgba(8,18,12,.94)))}
 
-  /* 漂浮元素容器 */
+  /* Floating Elements Container */
   #sparkles,#leaves,#drops{position:fixed;inset:0;z-index:0;pointer-events:none;overflow:hidden}
   .spark{position:absolute;bottom:-6px;border-radius:50%;background:var(--gold);
          box-shadow:0 0 6px rgba(233,181,72,.8);animation:rise linear infinite}
@@ -48,7 +48,7 @@
         background:linear-gradient(180deg,rgba(150,210,196,.9),rgba(74,144,120,.5));animation:dropFall linear infinite}
   @keyframes dropFall{0%{transform:translateY(-10vh)}100%{transform:translateY(105vh)}}
 
-  /* 羊皮纸纹理（内联 SVG 噪点，很低透明度） */
+  /* Parchment paper texture */
   :root{--paper:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2'/%3E%3C/filter%3E%3Crect width='120' height='120' filter='url(%23n)' opacity='0.07'/%3E%3C/svg%3E")}
 
   /* ---------- top nav (sticky) ---------- */
@@ -85,7 +85,7 @@
 
   /* ---------- hero ---------- */
   .hero{position:relative;display:grid;grid-template-columns:1.15fr .85fr;gap:34px;align-items:center;padding:26px 0 34px}
-  /* 河水波纹背景 */
+  /* River water ripple background */
   .hero-waves{position:absolute;left:-20px;right:-20px;bottom:0;height:90px;z-index:-1;overflow:hidden;opacity:.35}
   .hero-waves svg{position:absolute;bottom:0;width:200%;height:100%}
   .wave-a{animation:waveMove 14s linear infinite}
@@ -114,7 +114,7 @@
           animation:ripple .6s ease-out;pointer-events:none}
   @keyframes ripple{to{transform:scale(3.2);opacity:0}}
 
-  /* 统计卡片 */
+  /* Statistics cards */
   .stats{display:flex;gap:14px;margin-top:30px;flex-wrap:wrap}
   .stat-card{flex:1 1 140px;background:var(--card) var(--paper),linear-gradient(160deg,rgba(232,220,192,.06),transparent);
         border:1px solid rgba(233,181,72,.22);border-radius:16px;padding:16px 18px;
@@ -124,7 +124,7 @@
   .stat-card b{display:block;color:var(--cream);font-size:1.7rem;font-family:Georgia,serif}
   .stat-card span{color:var(--muted);font-size:.9rem}
 
-  /* 装饰性硬壳书样机（纯展示，不可点击跳转） */
+  /* Decorative hardcover book mockup (display only, not clickable or linked to another page). */
   .book{position:relative;justify-self:center;width:min(262px,70vw);aspect-ratio:3/4;
         transform-style:preserve-3d;transition:transform .25s ease;
         transform:perspective(1000px) rotateY(36deg) rotateX(4deg) rotateZ(3deg);
@@ -177,7 +177,7 @@
         transform:rotate(45deg);border-radius:1px;box-shadow:0 0 8px rgba(233,181,72,.7)}
   .lead{color:var(--muted);font-size:1rem;margin-bottom:14px}
 
-  /* 纹样分隔线 */
+  /* Patterned divider line. */
   .divider{display:flex;align-items:center;gap:14px;margin:44px 0 6px;opacity:.7}
   .divider::before,.divider::after{content:"";height:1px;flex:1;background:linear-gradient(90deg,transparent,var(--line),transparent)}
   .divider svg{flex:none}
@@ -200,7 +200,7 @@
   .about-text .drop::first-letter{font-family:Georgia,serif;font-weight:800;font-size:2.7em;float:left;line-height:.82;
         color:var(--gold);padding:4px 10px 0 0}
 
-  /* 三节点时间线 */
+  /* Three-point timeline. */
   .timeline{display:flex;flex-direction:column;gap:0;margin-top:18px}
   .tl-item{display:grid;grid-template-columns:34px 1fr;gap:12px;position:relative;padding-bottom:18px}
   .tl-item:last-child{padding-bottom:0}
@@ -211,10 +211,10 @@
   .tl-body b{display:block;color:var(--cream);font-family:Georgia,serif}
   .tl-body p{color:var(--muted);font-size:.92rem}
 
-  /* 锚点定位偏移（避开吸顶导航） */
+  /* Anchor positioning offset (to avoid the sticky navigation bar). */
   #about,#steps,#langs,#grid,#faq{scroll-margin-top:76px}
 
-  /* ---------- 语言 tab ---------- */
+  /* ---------- Language tab ---------- */
   .lang-tabs{display:inline-flex;gap:6px;background:rgba(255,255,255,.07);border-radius:999px;padding:4px;margin:14px 0 18px;flex-wrap:wrap}
   .lang-tabs button{background:transparent;border:0;color:var(--muted);font-weight:700;padding:9px 18px;
         border-radius:999px;cursor:pointer;font-family:inherit;font-size:.92rem;transition:all .2s}
@@ -252,7 +252,7 @@
   .card-actions .ar{background:var(--orange);color:#2a1a05}
   .card-actions .v3d{background:transparent;border:1px solid var(--line);color:var(--cream)}
 
-  /* ---------- 三步 ---------- */
+  /* ---------- Three steps. ---------- */
   .steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:14px;margin-top:14px}
   .step{background:var(--card) var(--paper),linear-gradient(160deg,rgba(232,220,192,.06),transparent);
         border:1px solid rgba(233,181,72,.22);border-radius:16px;padding:18px;
@@ -265,7 +265,7 @@
   .step b{font-size:1.05rem}
   .step p{color:var(--muted);margin-top:6px;font-size:.98rem}
 
-  /* ---------- 画廊轮播 ---------- */
+  /* ---------- Gallery carousel. ---------- */
   .gallery-bar{display:flex;align-items:center;gap:12px;margin-top:16px}
   .strip{display:flex;gap:12px;overflow-x:auto;scroll-snap-type:x mandatory;padding:6px 2px 14px;
         scrollbar-width:thin;flex:1}
@@ -352,7 +352,7 @@
   footer{margin-top:52px;color:var(--muted);font-size:.9rem;text-align:center;line-height:1.7}
   footer .culture{margin-top:8px;color:var(--muted);font-style:italic}
 
-  /* ---------- 3D 模态 ---------- */
+  /* ---------- 3D Modal ---------- */
   .modal{position:fixed;inset:0;z-index:100;display:none;align-items:center;justify-content:center;
         background:rgba(8,18,12,.86);backdrop-filter:blur(8px);padding:18px}
   .modal.open{display:flex}
@@ -371,7 +371,7 @@
         border-radius:50%;animation:spin 1s linear infinite}
   @keyframes spin{to{transform:rotate(360deg)}}
 
-  /* 入场 / 滚动显现 */
+  /* Entrance animation / Scroll reveal. */
   @keyframes fadeUp{from{opacity:0;transform:translateY(18px)}to{opacity:1;transform:none}}
   .hero .badge,.hero h1,.hero .sub,.hero .actions,.hero .stats{animation:fadeUp .7s ease both}
   .hero h1{animation-delay:.08s}.hero .sub{animation-delay:.16s}.hero .actions{animation-delay:.24s}
@@ -396,15 +396,15 @@
     .about-grid{grid-template-columns:1fr;gap:22px}
     .cell{flex-basis:148px}
     .g-arrow{display:none}
-    /* 手机端减重：降低模糊半径与光斑透明度 */
+    /* Mobile optimization: Reduce the blur radius and light spot opacity. */
     #bg-art{filter:blur(18px) saturate(1.1)}
     .bokeh{filter:blur(16px);opacity:.12}
     #bg-mist{opacity:.7}
-    /* 关闭书本常驻浮动动画，降低导航毛玻璃与多余波纹 */
+    /* Disable the book's continuous floating animation, reduce the navigation glassmorphism effect, and remove unnecessary ripple effects. */
     .book-front{animation:none}
     .nav-bar{backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)}
     .wave-c{display:none}
-    /* 手机端关闭全部漂浮装饰：金尘/萤火/落叶/水滴/光斑，仅保留静态背景与山雾 */
+    /* Disable all floating decorations on mobile devices: golden particles, fireflies, falling leaves, water droplets, and light spots. Keep only the static background and mountain mist.*/
     #sparkles,#leaves,#drops,#bokeh{display:none}
   }
 

@@ -290,13 +290,13 @@ let activePage = null, captionPage = null, muted = false;
 let failPage = 0;
 let wantPlay = false;
 
-// three + mindar 从全局 UMD 构建里拿
+// Get Three.js and MindAR from the Global UMD Builds
 const THREE = window.MINDAR.IMAGE.THREE;
 const MindARThree = window.MINDAR.IMAGE.MindARThree;
 
 
 
-// ---------- 文案 / 语言 ----------
+// Text Content / Language
 function applyStrings() {
   T = CONFIG.ui[lang] || CONFIG.ui.en;
   document.documentElement.lang = lang === "bm" ? "ms" : lang;
@@ -406,7 +406,7 @@ function setViewfinder(on) {
 }
 function setModelLoading(on) { $("modelLoading").hidden = !on; }
 
-// ---------- 音频 ----------
+// Audio
 let narrationPage = null, silentAudioUrl = null;
 
 function unlockNarration() {
@@ -451,7 +451,7 @@ function updatePlayUI() {
   setButtonLabel("playBtn", playing ? T.pause : T.play);
 }
 
-// ---------- 模型：锁定在识别到的书页上 ----------
+// Model: Locked to the Detected Book Page
 const cache = new Map();   // pageNo -> { wrapper, model, mixer, clips, anim }
 const pendingLoads = new Map();  // one model decode per page
 const modelTransfers = new Map();
@@ -463,13 +463,13 @@ const USE_LRU = constrainedScan ? 1 : 2;
 const heavyStoryPages = new Set([1,6,10,11]);
 let scanDecodeTail = Promise.resolve();
 
-// 手势：绕模型旋转 + 捏合缩放
+// Gestures: Rotate Around the Model + Pinch-to-Zoom
 let az = 0, elv = 0, zoom = 1, lastTouch = 0;
 const ZOOM_MIN = 0.45, ZOOM_MAX = 3.0;
 
-// 模型严格贴合书页：姿态完全由 MindAR 解算的目标位姿决定，
-// 手机/书本怎么倾斜，模型就跟着怎么倾斜（不再叠加陀螺仪倾斜，
-// 否则把书举到眼前时模型会歪掉，和真实空间对不上）。
+// The model is strictly aligned with the book page: its orientation is entirely determined by the target pose calculated by MindAR.
+// The model follows the tilt of the phone or book accordingly (without applying additional gyroscope-based tilt).
+// Otherwise, when the book is held up in front of the camera, the model may appear tilted and become misaligned with the real-world space.
 function applyPivot(item) {
   if (!item) return;
   // MindAR's image is in XY, with +Z pointing out of the page.
@@ -519,18 +519,18 @@ function getLoader() {
   return gltfLoader;
 }
 
-// 把模型按包围盒归一化到“书页宽度”的固定比例，避免每页大小不一
+// Normalize the model based on its bounding box to a fixed proportion of the book page width, ensuring consistent model sizes across all pages.
 function normalizeModel(model, pageData) {
   const box = getStoryBounds(THREE, model);
   if (box.isEmpty()) return null;
   const size = box.getSize(new THREE.Vector3());
   const center = box.getCenter(new THREE.Vector3());
   const maxDim = Math.max(size.x, size.y, size.z) || 1;
-  // config.scale = 0.5 时，模型最大边约等于 0.9 个目标图宽度
+  // config.scale = 0.5 When the model's longest dimension is approximately equal to. 0.9 the width of the target image.
   const s = (0.9 / maxDim) * (pageData.scale / 0.5);
   model.scale.setScalar(s);
-  // 水平方向居中；垂直方向把模型底面放到书页平面上（原来是按几何中心对齐，
-  // 会有一半穿到页面下方，看起来"不在中间"）
+  // Center the model horizontally; vertically align the bottom of the model with the book page plane (previously, it was aligned using the geometric center).
+  // Half of the model would extend below the page, making it appear misaligned and "not centered."
   model.position.set(-center.x * s, -box.min.y * s, -center.z * s);
   box.min.multiplyScalar(s).add(model.position);
   box.max.multiplyScalar(s).add(model.position);
@@ -666,7 +666,7 @@ function loadPageModel(pageNo) {
 
     const item = { pageNo, wrapper, model, mixer, fireMixer, clips, life: null };
 
-    // 生命感层：树叶轻摆 / 呼吸 / 浮尘（在页面坐标系里分布）
+    // Lifelike Effects Layer: Gentle Leaf Swaying / Breathing Animation / Floating Dust (Distributed Within the Page Coordinate System)
     if (window.NRLife && localBounds) {
       const sz2 = localBounds.getSize(new THREE.Vector3());
       const c2 = localBounds.getCenter(new THREE.Vector3());
@@ -742,7 +742,7 @@ function showItem(pageNo, restartScene = false) {
   });
 }
 
-// ---------- 识别 ----------
+// Recognition
 let hideTimer = 0, wasHidden = true, scanRevision = 0;
 // Keep narration across a short interruption, never a stale model pose.
 const LOST_GRACE_MS = 1700;
@@ -863,9 +863,9 @@ function onLost(ai) {
   }, LOST_GRACE_MS);
 }
 
-// ---------- 相机画面尺寸修正 ----------
-// 交给 MindAR 自己算（它会把 video 拉成 cover 并保持投影一致），不要再手动改 aspect/fov，
-// 否则相机画面会偏移、模型和书页对不上。
+// Camera Viewport Size Adjustment
+// Let MindAR handle the calculations itself (it scales the video to cover while maintaining consistent projection). Do not manually modify the aspect ratio or field of view (FOV).
+// Otherwise, the camera view may become misaligned, causing the 3D model to no longer match the position of the book page.
 function refit() {
   if (!mindar) return;
   applyPivot(currentPivot());
@@ -876,7 +876,7 @@ function refit() {
   camera.updateProjectionMatrix();
 }
 
-// ---------- 启动 ----------
+// Initialization
 function showError(e) {
   console.error("[AR]", e);
   const code = (e && (e.error || e.name || e.message)) || "ERROR";
@@ -1026,7 +1026,7 @@ async function restartCamera() {
   }
 }
 
-// 真实的启动进度：先自己把 tracker 拉下来（带百分比），MindAR 随后直接用缓存
+// Actual loading progress: Download the tracker file first with a percentage indicator, then let MindAR use the cached file directly.
 function setBoot(label, frac, note) {
   const pct = Math.max(0, Math.min(100, Math.round(frac * 100)));
   if (label) $("bootLabel").textContent = label;
@@ -1182,7 +1182,7 @@ async function startAR() {
     refit();
     [300, 800, 1600, 3000].forEach(t => setTimeout(refit, t));
 
-    // 相机 video：有的手机首次 play() 会被拦或在切后台后停住 → 连续重试几次
+    // Camera video: On some phones, the initial play() call may be blocked or playback may stop after the app goes into the background. Retry automatically several times in succession.
     const v = document.querySelector("#ar-container video");
     if (v) {
       wakeCamera(v);
@@ -1216,7 +1216,7 @@ async function startAR() {
   }
 }
 
-// ---------- 手势 ----------
+// Gestures
 const stage = $("ar-container");
 const pointers = new Map();
 let pinchStart = 0, zoomStart = 1, dragPrev = null;
@@ -1286,7 +1286,7 @@ stage.addEventListener("wheel", e => {
   lastTouch = performance.now();
 }, { passive: false });
 
-// ---------- 控制条 ----------
+// Control Bar
 ["play", "pause", "ended"].forEach(ev => audio.addEventListener(ev, updatePlayUI));
 
 document.addEventListener("pointerdown", event => {
@@ -1337,7 +1337,7 @@ document.addEventListener("visibilitychange", () => {
     audio.pause();
     return;
   }
-  // 回到前台：先把视频叫醒，尺寸重算，必要时由 watch 触发重启
+  // When Returning to the Foreground: Resume Video Playback, Recalculate Dimensions, and Restart via the Watch Handler if Necessary.
   const v = cameraEl();
   wakeCamera(v);
   if (arReady && !restartingCam) startCameraWatch();
@@ -1349,11 +1349,11 @@ window.addEventListener("pageshow", () => {
   setTimeout(refit, 300);
 });
 
-// ---------- 调试面板 ----------
+// Debug Panel
 const dbgEl = $("dbg");
 if (params.get("debug") === "1") {
   dbgEl.style.display = "block";
-  // 调试用：可在控制台里手动触发识别流程（无相机时也能测模型加载）
+  // For debugging: Manually trigger the recognition process through the console (allows model loading to be tested even without camera access).
   window.__ar = { onFound, onLost, cache, showItem, anchors };
   setInterval(() => {
     const v = document.querySelector("#ar-container video");

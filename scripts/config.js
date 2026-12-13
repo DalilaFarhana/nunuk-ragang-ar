@@ -435,14 +435,12 @@ CONFIG.ui = {
       }
     ],
 
-    aboutNav: "Story",
-    aboutKicker: "About the story",
-
-    aboutHeadline: "From one tree, a whole people began.",
-
-    aboutP1: "Long before villages and roads, a giant fig tree stood in the hills of Sabah. The Kadazan-Dusun people call it Nunuk Ragang — the reddish tree. Its trunk was so wide that shade covered the ground beneath it, and a magical rooster, the Manuk Tandaa, as large as a buffalo, guarded the place.",
-
-    aboutP2: "When the rooster scratched the earth, the first people were born from the soil. They lived under the great tree, farmed, hunted, sang, and honoured the spirits. As the community grew, families left to find new land — and Nunuk Ragang became the remembered birthplace of the Kadazan-Dusun people of Sabah.",
+    aboutNav: "Synopsis",
+    aboutKicker: "The Legend of Nunuk Ragang",
+    aboutHeadline: "Synopsis",
+    aboutP1: "This book tells the legend of Nunuk Ragang, where the story of the Kadazandusun ancestors began. It follows a magical rooster that guided the first people as they built a peaceful community.",
+    aboutP2: "Their lives change when the Ragang outbreak strikes the village. Alongside Aki Ragang, they face many challenges and move to a new place in search of safety.",
+    aboutP3: "Through this story, children can learn about courage, cooperation, and caring for others, as well as the importance of valuing their cultural heritage.",
 
     aboutChars: [
       {
@@ -700,14 +698,12 @@ CONFIG.ui = {
       }
     ],
 
-    aboutNav: "Cerita",
-    aboutKicker: "Tentang cerita",
-
-    aboutHeadline: "Dari satu pokok, lahir satu bangsa.",
-
-    aboutP1: "Jauh sebelum ada kampung dan jalan, sebuah pokok ara gergasi berdiri di bukit Sabah. Masyarakat Kadazandusun menamakannya Nunuk Ragang — pokok yang kemerahan. Batangnya begitu lebar sehingga teduhnya menutupi tanah di bawahnya, dan seekor ayam jantan sakti, Manuk Tandaa, sebesar kerbau, menjaga tempat itu.",
-
-    aboutP2: "Apabila ayam itu mengkais tanah, manusia pertama lahir dari bumi. Mereka tinggal di bawah pokok besar itu, bertani, memburu, bernyanyi dan menghormati roh. Apabila masyarakat bertambah besar, keluarga-keluarga pergi mencari tanah baru — dan Nunuk Ragang menjadi tempat kelahiran yang dikenang oleh masyarakat Kadazandusun di Sabah.",
+    aboutNav: "Sinopsis",
+    aboutKicker: "Legenda Nunuk Ragang",
+    aboutHeadline: "Sinopsis",
+    aboutP1: "Buku ini menceritakan legenda Nunuk Ragang yang bermulanya kehidupan nenek moyang masyarakat Kadazandusun. Kisah ini mengisahkan seekor Ayam Jantan Sakti yang menjadi pembimbing manusia pertama sehingga terbentuknya sebuah masyarakat yang aman.",
+    aboutP2: "Namun, kehidupan mereka berubah apabila wabak Ragang melanda kampung. Bersama Aki Ragang, mereka terpaksa mengharungi pelbagai cabaran dan berpindah ke tempat baharu demi keselamatan.",
+    aboutP3: "Melalui kisah ini, kanak-kanak dapat mengenali nilai keberanian, kerjasama, kasih sayang dan kepentingan menghargai warisan budaya.",
 
     aboutChars: [
       {
@@ -966,14 +962,13 @@ CONFIG.ui = {
       }
     ],
 
-    aboutNav: "Sorita",
-    aboutKicker: "Tentang sorita",
-
-    aboutHeadline: "Mantad iso' poon, mokouhab iso' tulun.",
-
-    aboutP1: "Nakatalib do waro kampung om ralan, waro et iso' poon do kayu ara osonduh id doros do Sabah. Tulun Kadazandusun momunggar noh Nunuk Ragang — poon do kayu om moyog. Ogonduon o batang dau om kouhab o lilis dau mombudak o tana id gompion dau, om iso' manuk tandaa osonduh, Manuk Tandaa, songkuro baos, monjaga dino.",
-
-    aboutP2: "Nokosunduh o manuk mangakai tanah, mokouhab o tulun pertama mantad tana. Nokian noh ih id gompion do poon osonduh, momopog, manangay, mongorol om momoguno do roh. Okoroh minumbung o tulun, nokopuang o kampung mangalai tana baru — om Nunuk Ragang noh tana pinoyouan tulun Kadazandusun id Sabah.",
+    aboutNav: "Sinopsis",
+    aboutKicker: "Sorita Nunuk Ragang",
+    aboutHeadline: "Sinopsis",
+    // Draf Dusun — untuk semakan penutur Kadazandusun.
+    aboutP1: "Iti buku monorita do legenda Nunuk Ragang, o tampat pinonguhaban do koposion di aki-aki tulun Kadazandusun. Id sorita diti, Manuk Tandaa osonduh mangajadi do pemandu di tulun pertama gisom nokowonsoi o pomogunan do aman.",
+    aboutP2: "Nga, miagal okuo i koposion diolo do nokorikot o raa Ragang id kampung. Miampai di Aki Ragang, diolo monguhup-uhup tumimban do ogumu cabaran om sumuang id tampat wagu supaya osalamat.",
+    aboutP3: "Mantad sorita diti, i tanak-tanak kaanu mogihad do kosunduvo, miuhup-uhup, kosilaan om do pongorohian do warisan budaya.",
 
     aboutChars: [
       {

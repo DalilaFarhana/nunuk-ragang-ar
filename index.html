@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title id="title">Nunuk Ragang · AR</title>
 <link rel="stylesheet" href="styles/site.css?v=fast1" />
+<link rel="stylesheet" href="styles/story-book.css?v=1" />
 <style>
 /* --- Grup14 additions --- */
 .page-layer img[src$="/cover-legenda.png"]{object-fit:contain;background:#1c3325}
@@ -27,7 +28,7 @@
 <nav class="nav">
   <a class="brand" href="index.html"><span class="brand-text" id="brandName">Nunuk Ragang</span></a>
   <div class="nav-links">
-    <a href="#about" data-i18n="aboutNav">Story</a>
+    <a href="#about" data-i18n="aboutNav">Synopsis</a>
     <a href="#langs" data-i18n="navLangs">Language</a>
     <a href="#steps" data-i18n="navHelp">How it works</a>
     <a href="#grid" data-i18n="navPages">Page</a>
@@ -85,12 +86,15 @@
       <div class="about-left">
         <span class="kicker" data-i18n="aboutKicker"></span>
         <h2 class="about-head" data-i18n="aboutHeadline"></h2>
-        <div class="chars" id="charRow"></div>
+        <button class="story-book-open" id="openStoryBook" type="button" aria-haspopup="dialog">
+          <span class="story-book-cover"><img src="assets/pages/cover-buku-cerita.png" alt="Legenda Nunuk Ragang" width="472" height="667" loading="lazy" /></span>
+          <span class="story-book-cta">↗ <span id="storyBookOpenLabel">Open the book</span></span>
+        </button>
       </div>
       <div class="about-text">
         <p class="drop" data-i18n="aboutP1"></p>
         <p data-i18n="aboutP2"></p>
-        <div class="timeline" id="timeline"></div>
+        <p data-i18n="aboutP3"></p>
       </div>
     </div>
   </section>
@@ -135,7 +139,7 @@
   </footer>
 </div>
 
-<!-- 3D 模态弹窗 -->
+// 3D Modal Popup 
 <div class="modal" id="modal" role="dialog" aria-modal="true">
   <div class="modal-panel">
     <div class="modal-head">
@@ -152,9 +156,28 @@
   </div>
 </div>
 
+<dialog class="story-book-dialog" id="storyBook" aria-labelledby="storyBookTitle">
+  <div class="story-book-head">
+    <h2 id="storyBookTitle">Legenda Nunuk Ragang</h2>
+    <button id="storyBookClose" type="button" aria-label="Close" autofocus>✕</button>
+  </div>
+  <div class="story-book-viewport" id="storyBookViewport">
+    <div class="story-book-page">
+      <img id="storyBookPage" alt="" draggable="false" />
+      <img id="storyBookLeaf" class="story-book-leaf" alt="" aria-hidden="true" draggable="false" hidden />
+    </div>
+  </div>
+  <div class="story-book-controls">
+    <button id="storyBookPrev" type="button" aria-label="Previous page">‹</button>
+    <span class="story-book-status" id="storyBookStatus" role="status" aria-live="polite"></span>
+    <button id="storyBookNext" type="button" aria-label="Next page">›</button>
+  </div>
+</dialog>
+
 <audio id="sampleAudio" preload="none"></audio>
 <audio id="ambience" src="assets/audio/ambience.wav" loop preload="metadata"></audio>
-<script src="scripts/config.js?v=fast1"></script>
+<script src="scripts/config.js?v=synopsis1"></script>
+<script src="scripts/story-book.js?v=1" defer></script>
 <script>
   const params = new URLSearchParams(location.search);
   const HOME_CODES = ["en", "bm", "dsn"];
@@ -180,12 +203,12 @@
   document.getElementById("statLive").textContent = CONFIG.targetMap.length;
   document.getElementById("statLangs").textContent = CONFIG.languages.length;
 
-  // ---------- 平静背景音乐（首选手势解锁，永不自动加音量） ----------
+  //Calm Background Music (Prioritize User Gesture Unlock, Never Automatically Increase Volume)
   const amb = document.getElementById("ambience");
   const ambBtn = document.getElementById("ambBtn");
   let ambOn = localStorage.getItem("ambience") !== "off";
-  const AMB_VOL = 0.24;      // 正常音量（很轻的背景氛围）
-  const AMB_DUCK = 0.05;     // 旁白播放时自动压低
+  const AMB_VOL = 0.24;      // Normal Volume (Very Soft Background Ambience)
+  const AMB_DUCK = 0.05;     // Automatically Lower the Volume During Narration
   amb.volume = 0;
   amb.muted = !ambOn;
   amb.loop = true;
@@ -246,7 +269,7 @@
   });
   paintAmb();
 
-  // ---------- 语言 tab + 样片 + 声波 ----------
+  //Language Tab + Sample Preview + Sound Wave
   const sampleAudio = document.getElementById("sampleAudio");
   let sampleBtn = null, sampleWave = null;
   function syncSample(btn, wave, playing) {
@@ -316,7 +339,7 @@
   document.addEventListener("visibilitychange", () => { if (document.hidden) resetSample(); });
   window.addEventListener("pagehide", () => { sampleAudio.pause(); sampleAudio.currentTime = 0; });
 
-  // 顶栏迷你语言切换
+  // Mini Language Switcher in the Top Navigation Bar
   const mini = document.getElementById("miniLang");
   HOME_LANGS.forEach(L => {
     const b = document.createElement("button");
@@ -330,26 +353,7 @@
   document.getElementById("viewBtn").href =
     "viewer.html?page=" + (CONFIG.targetMap[0] || 1) + "&lang=" + lang;
 
-  // 角色卡（About the Story）
-  const charRow = document.getElementById("charRow");
-  (T.aboutChars || []).forEach(c => {
-    const a = document.createElement("a");
-    a.className = "char";
-    a.href = `viewer.html?page=${c.page}&lang=${lang}`;
-    a.innerHTML = `<span class="photo"><img src="${c.img}" alt="${c.name}" loading="lazy"></span><b>${c.name}</b><p>${c.role}</p>`;
-    charRow.appendChild(a);
-  });
-
-  // 时间线
-  const tl = document.getElementById("timeline");
-  (T.timeline || []).forEach((item, i) => {
-    const d = document.createElement("div");
-    d.className = "tl-item";
-    d.innerHTML = `<div class="tl-dot">${i + 1}</div><div class="tl-body"><b>${item.t}</b><p>${item.d}</p></div>`;
-    tl.appendChild(d);
-  });
-
-  // ---------- Q&A quiz ----------
+  //Q&A quiz 
   const quizBox = document.getElementById("quizBox");
   const QUESTIONS = T.quiz || [];
   let qi = 0, score = 0, answered = false;
@@ -444,7 +448,7 @@
     next.onclick = () => { qi++; renderQuiz(); };
   }
 
-  // ---------- 证书（纯 canvas 绘制，无需素材） ----------
+ //Certificate (Drawn Entirely Using Canvas, No External Assets Required) 
   function buildCertCanvas(name, cb) {
     const c = document.createElement("canvas");
     c.width = 2000; c.height = 1414;
@@ -452,20 +456,20 @@
     const brown = "#3a1f0a";
     const gold = "#c99a3f";
 
-    // 羊皮纸底
+    // Parchment Background
     const bg = x.createLinearGradient(0, 0, 2000, 1414);
     bg.addColorStop(0, "#fbf1d8");
     bg.addColorStop(.5, "#f4e6c6");
     bg.addColorStop(1, "#efdcb4");
     x.fillStyle = bg; x.fillRect(0, 0, 2000, 1414);
 
-    // 噪点纸纹
+    // Grainy Paper Texture
     for (let i = 0; i < 5200; i++) {
       x.fillStyle = `rgba(120,86,40,${Math.random() * .06})`;
       x.fillRect(Math.random() * 2000, Math.random() * 1414, 2, 2);
     }
 
-    // 双线边框 + 角饰
+    // Double-Line Border + Decorative Corner Ornaments
     x.strokeStyle = gold; x.lineWidth = 10; x.strokeRect(56, 56, 1888, 1302);
     x.lineWidth = 3; x.strokeRect(84, 84, 1832, 1246);
     x.fillStyle = gold;
@@ -473,7 +477,7 @@
       x.save(); x.translate(cx, cy); x.rotate(Math.PI / 4); x.fillRect(-16, -16, 32, 32); x.restore();
     });
 
-    // 顶部小图标：树
+    // Small Icon at the Top: Tree
     x.fillStyle = "rgba(58,31,10,.16)";
     x.beginPath(); x.arc(1000, 168, 70, 0, Math.PI * 2); x.fill();
     x.fillStyle = "#5d7a34";
@@ -501,7 +505,7 @@
     x.fillStyle = "#1f4a2a";
     x.fillText(name || "", 1000, 706);
 
-    // 名字下的金线
+    // Gold Line Under the Name
     x.strokeStyle = gold; x.lineWidth = 3;
     x.beginPath(); x.moveTo(1000 - 380, 758); x.lineTo(1000 + 380, 758); x.stroke();
 
@@ -515,14 +519,14 @@
     x.font = "30px Georgia";
     x.fillText(new Date().toLocaleDateString("en-GB", { year: "numeric", month: "long", day: "numeric" }), 1000, 942);
 
-    // 署名区：居中手写签名 + 签名线 + 姓名 / 职务
+    // Signature Section: Centered Handwritten Signature + Signature Line + Name / Position
     const SIGN = (CONFIG.certSign && CONFIG.certSign.name) || "Grup 14";
     const SIGN_SIG = (CONFIG.certSign && CONFIG.certSign.sig) || SIGN;
     const SIGN_ROLE = (CONFIG.certSign && CONFIG.certSign.title) || "Group Leader";
     const SIGN_ORG = (CONFIG.certSign && CONFIG.certSign.role) || "Universiti Malaysia Sabah";
     const ink = "#15325c";
 
-    // 签名：斜体手写，居中，带独立落笔收笔
+    // Signature: Centered Cursive Handwriting with Distinctive Beginning and Ending Strokes
     x.save();
     x.translate(1000, 1078); x.rotate(-0.04);
     x.textAlign = "center"; x.textBaseline = "middle";
@@ -542,8 +546,7 @@
     x.stroke();
     x.restore();
 
-    // 签名线（中间粗、两端细的观感用三段线模拟）
-    x.lineCap = "butt";
+    // Signature Beginning and Ending Stroke Details
     x.strokeStyle = "rgba(58,31,10,.55)"; x.lineWidth = 2.5;
     x.beginPath(); x.moveTo(1000 - 250, 1124); x.lineTo(1000 + 250, 1124); x.stroke();
     x.strokeStyle = brown; x.lineWidth = 1;
@@ -623,7 +626,7 @@
   }
   if (QUESTIONS.length) { freshDeck(); renderQuiz(); }
 
-  // ---------- 画廊轮播 ----------
+ //Gallery Carousel
   const strip = document.getElementById("galleryStrip");
   const live = CONFIG.targetMap;
   CONFIG.pages.forEach((p, i) => {
@@ -641,7 +644,7 @@
   document.getElementById("gPrev").onclick = () => strip.scrollBy({ left: -200, behavior: "smooth" });
   document.getElementById("gNext").onclick = () => strip.scrollBy({ left: 200, behavior: "smooth" });
 
-  // ---------- 3D 模态 ----------
+  //3D Modal
   const modal = document.getElementById("modal");
   const modalFrame = document.getElementById("modalFrame");
   const modalLoading = document.getElementById("modalLoading");
@@ -671,7 +674,7 @@
   modal.addEventListener("click", e => { if (e.target === modal) closeModal(); });
   document.addEventListener("keydown", e => { if (e.key === "Escape" && modal.classList.contains("open")) closeModal(); });
 
-  // ---------- 创意交互 ----------
+  //Creative Interactions
   const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
   const coarse = matchMedia("(pointer:coarse)").matches;
 
@@ -805,7 +808,7 @@
     }, { threshold: .12 }).observe(aboutEl);
   }
 
-  // ---- 书本翻页（封面 + 故事 12 页） ----
+  //Book Page Turning (Cover + 12 Story Pages)
   const bookPages = ["assets/pages/cover-legenda.png", ...CONFIG.pages.map(p => p.thumb)];
   bookPages.forEach(src => { const im = new Image(); im.src = src; });
   let pg = 0, animating = false;
@@ -859,7 +862,7 @@
     if (e.clientX - r.left > r.width / 2) goNext(); else goPrev();
   });
   document.addEventListener("keydown", e => {
-    if (modal.classList.contains("open")) return;
+    if (modal.classList.contains("open") || document.getElementById("storyBook").open) return;
     if (e.key === "ArrowRight") goNext();
     if (e.key === "ArrowLeft") goPrev();
   });

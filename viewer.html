@@ -227,7 +227,7 @@ function setupActions(p) {
   mixer.update(0);
 }
 
-// ---------- three 场景 ----------
+//Three.js Scenes
 const canvas = document.getElementById("scene");
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
 function sizeViewer() {
@@ -311,7 +311,7 @@ function showPage2PreviewControls(sequence) {
   previewPlaying = true;
 }
 
-/* ---------------- 镜头：固定机位 + 绕模型 orbit + 捏合缩放 ---------------- */
+// Camera: Fixed Position + Orbit Around Model + Pinch-to-Zoom
 const orbit = { tx: 0, ty: 0.4, tz: 0, dist: 3.5, min: 0.4, max: 14, az: 0, el: 18 };
 let camReady = false, userZoom = false;
 let baseDist = 3.5;
@@ -400,7 +400,7 @@ function stepHome(dt) {
   applyCam();
 }
 
-// 半透明材质收紧，避免叶片互相透视
+// Tighten the Transparency of the Material to Prevent Leaves from Showing Through Each Other
 function solidify(obj) {
   obj.traverse(n => {
     if (!n.isMesh) return;
@@ -414,7 +414,7 @@ function solidify(obj) {
   });
 }
 
-/* ---------------- 手势 ---------------- */
+// gesture
 let needsSceneDraw = true;
 const pointers = new Map();
 let pinchPrev = 0;
@@ -473,7 +473,7 @@ document.addEventListener("wheel", (e) => {
   if (camReady) applyCam();
 }, { passive: false });
 
-/* ---------------- 每帧 ---------------- */
+// every frame 
 let lastTick = performance.now();
 function animLoop(now) {
   const dt = Math.min((now - lastTick) / 1000, 0.12);
@@ -524,7 +524,7 @@ window.addEventListener("resize", () => {
 });
 window.addEventListener("orientationchange", () => setTimeout(() => { userZoom = false; fitCamera(); }, 300));
 
-/* ---------------- 音频 / 文案 ---------------- */
+// Audio / Text Content
 function applyStrings() {
   T = CONFIG.ui[lang] || CONFIG.ui.en;
   subEl.textContent = T.viewerHint;
@@ -564,7 +564,7 @@ function applyStrings() {
 document.addEventListener('visibilitychange', () => { if (document.hidden) pausePlayback(); });
 window.addEventListener('pagehide', pausePlayback);
 
-/* ---------------- 加载 & 渲染 ---------------- */
+//Loading & Rendering
 let slowTimer = null;
 function disposeCurrent() {
   page2Preview = null;
@@ -655,7 +655,7 @@ function renderPage() {
       prepareStoryModel(obj);
       if (page === 3 || page === 11 || p.arBaked) obj.traverse(n => { if (n.isSkinnedMesh) n.frustumCulled = false; });
       lighting.setPage(p.page);
-      // 以包围盒中心为转台圆心
+      // Use the Center of the Bounding Box as the Orbit Pivot Point
       const box = getStoryBounds(THREE, obj);
       framedSize = box.getSize(new THREE.Vector3());
       const ctr = box.getCenter(new THREE.Vector3());
@@ -687,7 +687,7 @@ function renderPage() {
       }
       if (!page2Preview) setupActions(p);
 
-      // 生命感层：树叶轻摆 + 呼吸 + 浮尘
+      // Lifelike Effects Layer: Gentle Leaf Swaying + Breathing Animation + Floating Dust Particles
       const size = framedSize;
       if (window.NRLife) {
         life = window.NRLife.attach(THREE, obj, {

@@ -1,10 +1,10 @@
 /* ============================================================
-   life.js — 给静态模型加“呼吸感”的运行时动画
-   1) 树叶/树冠轻摆（按节点名匹配，跳过已有动画的节点）
-   2) 角色轻微呼吸（缩放）
-   3) 天空云朵横向漂移
-   4) 上升的浮尘/落叶粒子
-   5) 灯光缓慢呼吸（由调用方驱动）
+  life.js — Runtime animations that add a sense of life to static 3D models
+1. Gentle swaying of leaves and tree canopies (matched by node names, skipping nodes that already have animations).
+2. Subtle character breathing (scaling effect).
+3. Horizontal drifting of clouds across the sky.
+4. Rising dust and falling leaf particles.
+5. Slow breathing light effect (controlled by the caller).
    ============================================================ */
 window.NRLife = (function () {
   const FOLIAGE = /canopy|leaf|leaves|frond|bush|grass|sapling|tree|vine|fern|shrub/i;
@@ -29,12 +29,12 @@ window.NRLife = (function () {
 
   function attach(THREE, parent, opts) {
     opts = opts || {};
-    const radius = opts.radius || 0.45;   // 水平半径（模型尺度）
+    const radius = opts.radius || 0.45;   // Horizontal radius (model scale).
     const height = opts.height || 0.55;
     const count = opts.count || 70;
     const animated = opts.animatedNames || new Set();
 
-    // ---- 逐节点微动 ----
+    // ---- Subtle per-node movement. ----
     const items = [];
     const whole = new THREE.Box3().setFromObject(parent);
     const wholeDiag = whole.getSize(new THREE.Vector3()).length() || 1;
@@ -47,7 +47,7 @@ window.NRLife = (function () {
       else if (CLOUD.test(n)) { kind = "drift"; amp = radius * 0.25; }
       else if (CHAR.test(n)) { kind = "breath"; amp = 0.006; }
       if (!kind) return;
-      // 若这个节点本身已经占了整页 45% 以上，说明是"总装"节点，摆动会让整页漂移
+     
       try {
         const nb = new THREE.Box3().setFromObject(o);
         if (!nb.isEmpty() && nb.getSize(new THREE.Vector3()).length() > wholeDiag * 0.45) return;
@@ -60,7 +60,7 @@ window.NRLife = (function () {
       });
     });
 
-    // ---- 浮尘粒子 ----
+    // ---- Floating dust particles. ----
     const tex = makeSprite(THREE);
     const geo = new THREE.BufferGeometry();
     const pos = new Float32Array(count * 3);
@@ -108,7 +108,7 @@ window.NRLife = (function () {
             o.scale.y = b.sy * k;
           }
         }
-        // 粒子上升 + 轻微回旋
+        // Particles rising with a subtle swirling motion.
         const arr = geo.attributes.position.array;
         for (let i = 0; i < count; i++) {
           const sd = seeds[i];
@@ -125,13 +125,13 @@ window.NRLife = (function () {
     };
   }
 
-  // 从 AnimationClip 里收集已被动画驱动的节点名（避免叠加冲突）
+  // Collect the names of nodes already controlled by AnimationClips (to avoid overlapping animation conflicts).
   function animatedNamesOf(clips) {
     const s = new Set();
     (clips || []).forEach(c => (c.tracks || []).forEach(tr => {
       const n = tr.name.split(".")[0];
       s.add(n);
-      // 也放宽到父级链的最后一段
+      // Also extend the matching to the final segment of the parent hierarchy.
       const parts = n.split("/");
       s.add(parts[parts.length - 1]);
     }));
