@@ -480,12 +480,19 @@ const A5_CENTER_Y = -0.035;
 const BOOK_SURFACE_GAP = 0.008;
 // Align the actual rectangular bases to the sheet, not the scene bounds.
 // Angles are measured from the low-lying terrain edges of the shipped GLBs.
-const BOOK_BASE_ANGLES = [-180, 0, -180, -34.0, 0, 22.5, -1.8, 0, 28.4, 0, 0, 0];
-// Width and depth of each terrain footprint after the rotation above. Tall
-// trees and animated rigs must not influence the fitted ground size.
-const BOOK_BASE_SIZES = [[49.462,47.753],[8.1,8.1],[49.429,47.901],[1.672,1.877],
-  [5.801,5.801],[16.844,16.856],[11.694,11.938],[4.54,4.61],[10.103,9.998],
-  [13.987,13.987],[6.85,6.85],[7.014,8.996]];
+const BOOK_BASE_ANGLES = [-180, 0, -180, -34.0, 0, 22.5, -1.8, 0, 28.4, 0, 0, -90];
+// [width, depth, center X, center Z] of the measured terrain. Width/depth
+// are in the aligned book axes; center is in the original model axes.
+const BOOK_TERRAIN = [
+  [47.83058,49.42099,-1.35079,0.04762], [8.1,8.1,0.05,0.05],
+  [47.89128,49.45968,-1.37749,0.03143], [1.6718,1.87728,-0.03501,0.00598],
+  [5.80051,5.80051,0.2555,0.12001], [16.84685,16.85808,0.01233,0.0442],
+  [11.93576,11.69987,-0.07889,-0.67718], [4.6103,4.54031,-0.16408,-0.3836],
+  [10.10359,9.9984,0.07974,0.16552], [13.98681,13.98681,0.51884,0.29511],
+  [6.85,6.85,0.025,0.025],
+  // Page 12: fit the main terrain, not the river that sticks out from it.
+  [7.01376,7.0,-0.56,-0.04612]
+];
 const defaultBookAngle = pageNo => BOOK_BASE_ANGLES[pageNo - 1] ?? 0;
 
 // The model is strictly aligned with the book page: its orientation is entirely determined by the target pose calculated by MindAR.
@@ -544,42 +551,22 @@ function normalizeModel(model, pageNo) {
   if (box.isEmpty()) return null;
   const size = box.getSize(new THREE.Vector3());
   const center = box.getCenter(new THREE.Vector3());
-  const [width, depth] = BOOK_BASE_SIZES[pageNo - 1] || [size.x, size.z];
+  const [width, depth, centerX, centerZ] = BOOK_TERRAIN[pageNo - 1] || [size.x, size.z, center.x, center.z];
   const s = width > 1e-6 && depth > 1e-6
-    ? Math.min(A5_PAGE_WIDTH / width, BOOK_PAGE_HEIGHT / depth)
+    ? 1.025 * Math.max(A5_PAGE_WIDTH / width, BOOK_PAGE_HEIGHT / depth)
     : 1 / (Math.max(size.x, size.y, size.z) || 1);
   model.scale.setScalar(s);
   // Center the model horizontally; vertically align the bottom of the model with the book page plane (previously, it was aligned using the geometric center).
   // Half of the model would extend below the page, making it appear misaligned and "not centered."
-  model.position.set(-center.x * s, -box.min.y * s, -center.z * s);
+  model.position.set(-centerX * s, -box.min.y * s, -centerZ * s);
   box.min.multiplyScalar(s).add(model.position);
   box.max.multiplyScalar(s).add(model.position);
   return box;
 }
 
-// A flat, opaque continuation of the terrain masks the printed corners when
-// the original model has a round or rotated footprint. It stays on the paper
-// when the user rotates or zooms the scene above it.
-function createPageGround(pageNo) {
-  const tones = [0xaaa16e, 0xb6bd80, 0xaaa16e, 0xbdb480, 0xb5b477, 0xb0a37f,
-    0xb6a478, 0xa9af74, 0xb6ab77, 0xaeb276, 0x9ba96e, 0xaeb584];
-  const ground = new THREE.Mesh(
-    new THREE.PlaneGeometry(A5_PAGE_WIDTH + 0.008, BOOK_PAGE_HEIGHT + 0.008),
-    new THREE.MeshBasicMaterial({ color: tones[pageNo - 1], toneMapped: false, side: THREE.DoubleSide })
-  );
-  ground.position.set(0, A5_CENTER_Y, BOOK_SURFACE_GAP / 3);
-  ground.visible = false;
-  return ground;
-}
-
 function disposeItem(item) {
   if (!item) return;
   try {
-    if (item.ground) {
-      item.ground.removeFromParent();
-      item.ground.geometry.dispose();
-      item.ground.material.dispose();
-    }
     if (item.mixer) { item.mixer.stopAllAction(); item.mixer.uncacheRoot(item.model); }
     if (item.fireMixer) { item.fireMixer.stopAllAction(); item.fireMixer.uncacheRoot(item.model); }
     if (item.life && item.life.points) {
@@ -685,8 +672,7 @@ function loadPageModel(pageNo) {
     wrapper.position.set(0, A5_CENTER_Y, BOOK_SURFACE_GAP);
     wrapper.add(model);
     wrapper.visible = false;
-    const ground = createPageGround(pageNo);
-    anchor.presentation.add(ground, wrapper);
+    anchor.presentation.add(wrapper);
 
     const mixer = new THREE.AnimationMixer(model);
     const authored = gltf.animations || [];
@@ -698,7 +684,7 @@ function loadPageModel(pageNo) {
     }
     const exportedClips = authored.filter(c => c !== fire);
     const clips = pageNo === 3 && !pageData.arBaked ? selectPage3Clips(exportedClips) : exportedClips;
-    const item = { pageNo, wrapper, ground, model, mixer, fireMixer, clips, life: null, timeline: null, storyTime: 0 };
+    const item = { pageNo, wrapper, model, mixer, fireMixer, clips, life: null, timeline: null, storyTime: 0 };
 
     // Lifelike Effects Layer: Gentle Leaf Swaying / Breathing Animation / Floating Dust (Distributed Within the Page Coordinate System)
     if (window.NRLife && localBounds) {
@@ -1150,7 +1136,6 @@ async function startAR() {
 
       renderer.setAnimationLoop(() => {
         updateAnchorPoses();
-        cache.forEach(it => { it.ground.visible = it.wrapper.visible; });
 
         const it = cache.get(shownPage);
         if (it?.wrapper.visible && narrationPage === shownPage && captionPage === shownPage) {
