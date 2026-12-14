@@ -7,6 +7,7 @@ import re
 import shutil
 import struct
 import subprocess
+import wave
 from pathlib import Path
 
 SOURCE = Path(__file__).resolve().parent.parent
@@ -110,7 +111,52 @@ def build(output, reuse_dir):
         if count != 1:
             raise ValueError(f'Expected one model configuration in {name}, found {count}')
         (output / name).write_text(updated, encoding='utf-8')
+    build_h7_preview(output)
     print(f'{hits}/12 verified lightweight models reused; {size:,} bytes deployed', flush=True)
+
+
+def build_h7_preview(output):
+    """Optional, unlinked 14-second camera test; never change the live scanner config."""
+    source_model = SOURCE / 'assets/models/page-07-test-v5.glb'
+    if not source_model.is_file():
+        return
+    plain = source_model.read_bytes()
+    if not plain.startswith(b'glTF'):
+        raise ValueError('Invalid Halaman 7 preview GLB')
+    payload = gzip.compress(plain, compresslevel=6, mtime=0)
+    model = f'assets/models/page-07-test-v5.{sha(payload)[:16]}.glb.gz'
+    (output / model).write_bytes(payload)
+    clock = 'assets/audio/ujian-halaman-7.wav'
+    with wave.open(str(output / clock), 'wb') as wav:
+        wav.setparams((1, 1, 8000, 0, 'NONE', 'not compressed'))
+        wav.writeframes(bytes([128]) * (14 * 8000))
+    text = (output / 'ar.html').read_text(encoding='utf-8')
+
+    def replace_once(old, new):
+        nonlocal text
+        if text.count(old) != 1:
+            raise ValueError(f'Scan Buku preview hook not found: {old}')
+        text = text.replace(old, new, 1)
+
+    replace_once('</head>', '<meta name="robots" content="noindex, nofollow">\n'
+                 '<style>#view3dLink, #errView3d {display:none !important}</style>\n</head>')
+    replace_once('<title>Nunuk Ragang · AR</title>', '<title>Scan Buku · Ujian Halaman 7</title>')
+    replace_once('$("startLabel").textContent = T.start;',
+                 '$("startLabel").textContent = lang === "en" ? "Test scan · Page 7" : "Mula ujian · Halaman 7";')
+    replace_once('<span>Nunuk Ragang AR</span>', '<span>Scan Buku · Ujian Halaman 7</span>')
+    replace_once('const params = new URLSearchParams(location.search);',
+                 'const params = new URLSearchParams(location.search);\n'
+                 'const h7 = CONFIG.pages.find(page => page.page === 7);\n'
+                 f'h7.arModel = {json.dumps(model)}; h7.arBaked = true;\n'
+                 f'const previewClock = {json.dumps(clock)};\n'
+                 'h7.audio = Object.fromEntries(CONFIG.languages.map(l => [l.code, previewClock]));')
+    replace_once('async function onFound(ai) {\n  const pageNo = CONFIG.targetMap[ai];\n  if (!pageNo) return;',
+                 'async function onFound(ai) {\n  const pageNo = CONFIG.targetMap[ai];\n  if (pageNo !== 7) return;')
+    replace_once('const text = n == null ? "" : (getStoryCopy(n)?.text || "");',
+                 'const text = n == null ? "" : "Ujian animasi Halaman 7 · tanpa narasi";')
+    replace_once('"🔍 " + T.tipIdle', '"🔍 Halakan kamera ke Halaman 7 dan kekalkan seluruh halaman dalam bingkai."')
+    (output / 'ujian-halaman-7.html').write_text(text, encoding='utf-8')
+    print(f'Halaman 7 scan preview: {len(payload):,} bytes (lossless, normal site unchanged)', flush=True)
 
 
 if __name__ == '__main__':
