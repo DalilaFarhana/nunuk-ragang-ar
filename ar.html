@@ -548,7 +548,9 @@ function normalizeModel(model, pageNo) {
   if (box.isEmpty()) return null;
   const size = box.getSize(new THREE.Vector3());
   const center = box.getCenter(new THREE.Vector3());
-  const [width, depth, centerX, centerZ] = BOOK_TERRAIN[pageNo - 1] || [size.x, size.z, center.x, center.z];
+  const page = CONFIG.pages.find(p => p.page === pageNo);
+  const terrain = (!page?.arModel && page?.bookTerrain) || BOOK_TERRAIN[pageNo - 1];
+  const [width, depth, centerX, centerZ] = terrain || [size.x, size.z, center.x, center.z];
   const s = width > 1e-6 && depth > 1e-6
     ? 1.025 * Math.max(A5_PAGE_WIDTH / width, BOOK_PAGE_HEIGHT / depth)
     : 1 / (Math.max(size.x, size.y, size.z) || 1);
