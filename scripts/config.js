@@ -207,7 +207,7 @@ const CONFIG = {
     // PAGE 7
     {
       page: 7,
-      model: "assets/models/page-07-r3.glb",
+      model: "assets/models/page-07-r4.glb",
       arBaked: true,
       bookTerrain: [1.67917, 1.90290, 0.00187, -0.00015],
       scale: 0.5,
