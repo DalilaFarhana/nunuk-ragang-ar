@@ -116,20 +116,30 @@ def build(output, reuse_dir):
 
 
 def build_h7_preview(output):
-    """Optional, unlinked 14-second camera test; never change the live scanner config."""
-    source_model = SOURCE / 'assets/models/page-07-test-v5.glb'
-    if not source_model.is_file():
+    """Optional, unlinked camera test; never change the live scanner config."""
+    folder = SOURCE / 'assets/models'
+    candidates = [(int(re.fullmatch(r'page-07-test-v(\d+)\.glb', p.name)[1]), p)
+                  for p in folder.glob('page-07-test-v*.glb')
+                  if re.fullmatch(r'page-07-test-v(\d+)\.glb', p.name)]
+    if not candidates:
         return
+    _, source_model = max(candidates)
     plain = source_model.read_bytes()
-    if not plain.startswith(b'glTF'):
+    magic, version, length, js_size, kind = struct.unpack_from('<4sIII4s', plain)
+    if (magic, version, length, kind) != (b'glTF', 2, len(plain), b'JSON'):
         raise ValueError('Invalid Halaman 7 preview GLB')
+    gltf = json.loads(plain[20:20 + js_size])
+    track, = gltf['animations']
+    seconds = max(gltf['accessors'][s['input']]['max'][0] for s in track['samplers'])
+    if not 0 < seconds <= 60:
+        raise ValueError('Halaman 7 preview must contain a single clip of up to 60 seconds')
     payload = gzip.compress(plain, compresslevel=6, mtime=0)
-    model = f'assets/models/page-07-test-v5.{sha(payload)[:16]}.glb.gz'
+    model = f'assets/models/{source_model.stem}.{sha(payload)[:16]}.glb.gz'
     (output / model).write_bytes(payload)
-    clock = 'assets/audio/ujian-halaman-7.wav'
+    clock = f'assets/audio/ujian-halaman-7.{source_model.stem}.wav'
     with wave.open(str(output / clock), 'wb') as wav:
         wav.setparams((1, 1, 8000, 0, 'NONE', 'not compressed'))
-        wav.writeframes(bytes([128]) * (14 * 8000))
+        wav.writeframes(bytes([128]) * round(seconds * 8000))
     text = (output / 'ar.html').read_text(encoding='utf-8')
 
     def replace_once(old, new):
