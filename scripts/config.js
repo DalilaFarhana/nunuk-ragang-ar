@@ -111,7 +111,7 @@ const CONFIG = {
     // PAGE 3
     {
       page: 3,
-      model: "assets/models/page-03-r1.glb",
+      model: "assets/models/page-03-r2.glb",
       arBaked: true,
       scale: 0.5,
       position: [0, 0, 0.1],
