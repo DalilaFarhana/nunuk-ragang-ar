@@ -285,7 +285,7 @@ let T = CONFIG.ui[lang] || CONFIG.ui.en;
 const audio = $("narration");
 let sceneEl = null, renderer = null, scene = null, camera = null;
 let mindar = null, lighting = null;
-let activePage = null, captionPage = null, muted = false;
+let activePage = null, activeTarget = -1, captionPage = null, muted = false;
 let failPage = 0;
 let wantPlay = false;
 
@@ -613,9 +613,8 @@ function trimCache(keepPage) {
 
 function arModelPath(page) { return page.arModel || page.model; }
 
-function loadPageModel(pageNo) {
+function loadPageModel(pageNo, targetIndex) {
   const pageData = CONFIG.pages[pageNo - 1];
-  const targetIndex = CONFIG.targetMap.indexOf(pageNo);
   const anchor = anchors[targetIndex];
   const frame = readTargetFrame(mindar?.postMatrixs?.[targetIndex]);
   if (!pageData || !anchor || !frame) return Promise.reject(new Error("NO_BOOK_FRAME"));
@@ -675,7 +674,6 @@ function loadPageModel(pageNo) {
     try { wrapper = makeBookMount(model, pageData, frame.pageHeight); }
     catch (error) { disposeItem({ model, wrapper: new THREE.Group() }); throw error; }
     wrapper.visible = false;
-    anchor.presentation.add(wrapper);
 
     const mixer = new THREE.AnimationMixer(model);
     const authored = gltf.animations || [];
@@ -739,6 +737,9 @@ const PAGE_ONE_TARGET = CONFIG.targetMap.indexOf(1);
 // Keep the unpublished Page 7 animation test single-target. The regular
 // scanner can now track both sides of an open book without showing two models.
 const SINGLE_TARGET_PREVIEW = /(?:^|\/)ujian-halaman-7\.html$/.test(location.pathname);
+// target-book-v2 keeps the twelve original markers in the same order and
+// appends a full-page capture of the printed edition of Page 12.
+if (!SINGLE_TARGET_PREVIEW) CONFIG.targetMap = [...CONFIG.targetMap, 12];
 let pageOneSource = null;
 
 // Use a rigid transform and a motion-dependent gain: suppress small pose
@@ -826,12 +827,18 @@ function bindBookSpreadDetection(controller = mindar?.controller) {
   // Looking for a second page should not run the expensive feature detector
   // on every tracked frame. Initial detection and recovery stay unrestricted.
   controller._detectAndMatch = async function(input, targets) {
-    if (!this.trackingStates.some(state => state?.isTracking)) {
+    const foundPages = new Set();
+    this.trackingStates.forEach((state, index) => {
+      if (state?.isTracking) foundPages.add(CONFIG.targetMap[index]);
+    });
+    if (!foundPages.size) {
       nextSearch = -Infinity;
       return detect.call(this, input, targets);
     }
-    if (performance.now() < nextSearch) return noMatch;
-    try { return await detect.call(this, input, targets); }
+    // The two Page 12 variants must not consume both tracking slots.
+    const candidates = targets.filter(index => !foundPages.has(CONFIG.targetMap[index]));
+    if (!candidates.length || performance.now() < nextSearch) return noMatch;
+    try { return await detect.call(this, input, candidates); }
     finally { nextSearch = performance.now() + 140; }
   };
 }
@@ -920,7 +927,7 @@ function selectFocusedPage(now) {
     const frame = anchor.presentation.visible ? readTargetFrame(mindar?.postMatrixs?.[i]) : null;
     pageFocusScores[i] = frame ? scorePageFocus(anchor.presentation.matrix, frame.pageHeight, camera) : Infinity;
   }
-  const action = pageFocusChoice.step(pageFocusScores, CONFIG.targetMap.indexOf(activePage), now);
+  const action = pageFocusChoice.step(pageFocusScores, activeTarget, now);
   if (action.found >= 0) void onFound(action.found);
   else if (action.lost >= 0) onLost(action.lost);
 }
@@ -937,6 +944,14 @@ async function onFound(ai) {
   setScanHint(false);
   setViewfinder(false);
   if (captionPage !== pageNo) setStoryHUD(null);
+  const changedAnchor = activePage === pageNo && activeTarget !== ai;
+  activeTarget = ai;
+  const existing = cache.get(pageNo);
+  if (changedAnchor && shownPage === pageNo && existing) {
+    // Same story and animation clock: only reattach to the alternate marker.
+    anchors[ai].presentation.add(existing.wrapper);
+    return;
+  }
 
   const revision = ++scanRevision;
   if (shownPage && shownPage !== pageNo) {
@@ -960,8 +975,8 @@ async function onFound(ai) {
     setModelLoading(true);
     $("modelLabel").textContent = T.loading;
     try {
-      item = await loadPageModel(pageNo);
-      if (revision !== scanRevision || activePage !== pageNo) return;
+      item = await loadPageModel(pageNo, ai);
+      if (revision !== scanRevision || activePage !== pageNo || activeTarget !== ai) return;
     } catch (e) {
       if (revision !== scanRevision || activePage !== pageNo) return;
       setModelLoading(false);
@@ -977,6 +992,7 @@ async function onFound(ai) {
   $("hint").dataset.retry = "";
   setModelLoading(false);
 
+  anchors[ai].presentation.add(item.wrapper);
   const restartScene = pageNo !== shownPage || wasHidden;
   if (restartScene) resetView(item);
   shownPage = pageNo;
@@ -1008,12 +1024,13 @@ function afterModelRender() {
 
 function onLost(ai) {
   const pageNo = CONFIG.targetMap[ai];
-  if (!pageNo || activePage !== pageNo) return;
+  if (!pageNo || activePage !== pageNo || activeTarget !== ai) return;
   const revision = scanRevision;
   clearTimeout(hideTimer);
   hideTimer = setTimeout(() => {
-    if (activePage !== pageNo || scanRevision !== revision) return;
+    if (activePage !== pageNo || activeTarget !== ai || scanRevision !== revision) return;
     activePage = null;
+    activeTarget = -1;
     ++scanRevision;
     prioritiseModel(null);
     showBadge(null);
@@ -1059,7 +1076,7 @@ let restartingCam = false, automaticCameraRetryUsed = false, manualCameraRetry =
 let blackProbe = null;
 
 function cameraEl() { return document.querySelector("#ar-container video"); }
-const scanTarget = 'assets/targets/target1.mind';
+const scanTarget = SINGLE_TARGET_PREVIEW ? 'assets/targets/target1.mind' : 'assets/targets/target-book-v2.mind';
 
 function scanError(code, detail) {
   const e = new Error(detail || code);
@@ -1204,6 +1221,7 @@ function clearCameraScene() {
   clearTimeout(hideTimer);
   ++scanRevision;
   activePage = null;
+  activeTarget = -1;
   shownPage = 0;
   narrationPage = null;
   prioritiseModel(null);
@@ -1512,8 +1530,8 @@ $("hint").onclick = async () => {
   const v = document.querySelector("#ar-container video");
   if (v) v.play().catch(() => {});
   if (!failPage || failPage !== activePage) return;
-  const ai = CONFIG.targetMap.indexOf(failPage);
-  if (!anchors[ai]?.group.visible) return;
+  const ai = activeTarget;
+  if (CONFIG.targetMap[ai] !== failPage || !anchors[ai]?.group.visible) return;
   failPage = 0;
   $("hint").dataset.retry = "";
   $("hint").classList.add("off");
