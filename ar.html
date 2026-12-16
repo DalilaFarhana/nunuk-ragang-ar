@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
 <meta name="theme-color" content="#0e2318" />
 <title>Nunuk Ragang · AR</title>
-<link rel="preload" href="assets/targets/target1.mind" as="fetch" crossorigin="anonymous">
+<link rel="preload" href="assets/targets/target-book-v2.mind" as="fetch" crossorigin="anonymous">
 <style>
   :root{
     --bg:#0d0b09; --card:#1b3826; --line:rgba(233,181,72,.22); --gold:#e9b548; --gold2:#f6cf76;
@@ -143,8 +143,10 @@
   .controls.off{visibility:hidden}
   .controls.off .icon-btn{pointer-events:none}
   .controls .icon-btn[aria-pressed="true"]{color:var(--hud-gold)}
+  .controls .icon-btn[hidden]{display:none}
+  .controls .icon-btn:disabled{opacity:.45;cursor:default}
   .off{opacity:0;pointer-events:none}
-  @media(orientation:landscape) and (max-height:335px){.controls{gap:4px;top:54%}.story-caption{bottom:calc(8px + env(safe-area-inset-bottom));padding-block:7px}}
+  @media(orientation:landscape) and (max-height:390px){.controls{grid-template-columns:repeat(2,44px);gap:4px;top:50%}.story-caption{bottom:calc(8px + env(safe-area-inset-bottom));padding-block:7px}}
 
   #dbg{position:fixed;left:8px;top:130px;z-index:7;font:13px/1.5 ui-monospace,monospace;
        background:rgba(0,0,0,.72);padding:6px 8px;border-radius:8px;display:none;white-space:pre}
@@ -213,6 +215,12 @@
   </button>
   <button class="icon-btn" id="replayBtn" aria-label="Replay">
     <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 109-9 9.7 9.7 0 00-6.7 2.8L3 8"/><path d="M3 3v5h5"/></svg>
+  </button>
+  <button class="icon-btn" type="button" id="zoomInBtn" aria-label="Enlarge model" hidden>
+    <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M5 12h14m-7-7v14"/></svg>
+  </button>
+  <button class="icon-btn" type="button" id="zoomOutBtn" aria-label="Shrink model" hidden>
+    <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M5 12h14"/></svg>
   </button>
   <button class="icon-btn" id="resetBtn" aria-label="Reset view">
     <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v3M12 18v3M3 12h3M18 12h3"/><circle cx="12" cy="12" r="5"/></svg>
@@ -314,7 +322,9 @@ function applyStrings() {
   setButtonLabel("muteBtn", ({ en: "Mute narration", bm: "Senyapkan narasi", dsn: "Ponompodo do suara" })[lang]);
   $("controls").setAttribute("aria-label", ({ en: "AR controls", bm: "Kawalan AR", dsn: "Kawalan AR" })[lang]);
   $("modelLabel").textContent = T.loading;
-  const pinchTip = lang === 'en' ? 'Pinch with two fingers to zoom the model.' : 'Cubit dua jari untuk zum model.';
+  setButtonLabel("zoomInBtn", lang === 'en' ? 'Enlarge model' : 'Besarkan model');
+  setButtonLabel("zoomOutBtn", lang === 'en' ? 'Shrink model' : 'Kecilkan model');
+  const pinchTip = lang === 'en' ? 'Pinch with two fingers or tap + / − to resize the model.' : 'Cubit dua jari atau tekan + / − untuk ubah saiz model.';
   $("tips").innerHTML = [...T.tips, ...(SINGLE_TARGET_PREVIEW ? [] : [pinchTip])].map(x => `<li>${x}</li>`).join("");
   $("homeBtn").href = "index.html?lang=" + lang;
 
@@ -1001,7 +1011,7 @@ function currentPivot() { return cache.get(shownPage) || null; }
 function resetView(item) {
   if (!item) return;
   applyPivot(item);
-  item.wrapper.scale.setScalar(1);
+  setBookZoom(item, 1);
 }
 
 async function onFound(ai) {
@@ -1564,6 +1574,21 @@ async function startAR() {
   }
 }
 
+const BOOK_ZOOM_MIN = 0.65;
+const BOOK_ZOOM_MAX = 1.8;
+const BOOK_ZOOM_STEP = 1.15;
+function visibleBookItem() {
+  const item = currentPivot();
+  return arReady && shownPage === activePage && item?.wrapper.visible && item.wrapper.parent?.visible ? item : null;
+}
+function setBookZoom(item, value) {
+  if (!item || !Number.isFinite(value)) return;
+  const zoom = THREE.MathUtils.clamp(value, BOOK_ZOOM_MIN, BOOK_ZOOM_MAX);
+  item.wrapper.scale.setScalar(zoom);
+  $("zoomInBtn").disabled = zoom >= BOOK_ZOOM_MAX;
+  $("zoomOutBtn").disabled = zoom <= BOOK_ZOOM_MIN;
+}
+
 // Touch events work in Safari as well as Pointer Events-enabled browsers.
 // Only the wrapper scale changes: leave the camera and marker pose alone.
 function bindBookPinch(stage, getVisibleItem) {
@@ -1586,7 +1611,7 @@ function bindBookPinch(stage, getVisibleItem) {
       return;
     }
     if (!pinch.ids.includes(a.identifier) || !pinch.ids.includes(b.identifier)) { pinch = null; blocked = true; return; }
-    item.wrapper.scale.setScalar(THREE.MathUtils.clamp(pinch.zoom * distance / pinch.distance, 0.65, 1.8));
+    setBookZoom(item, pinch.zoom * distance / pinch.distance);
   };
   for (const type of ['touchstart','touchmove','touchend','touchcancel']) {
     stage.addEventListener(type, type === 'touchcancel' ? event => { pinch = null; blocked = event.touches.length >= 2; } : update, { passive: false });
@@ -1595,10 +1620,17 @@ function bindBookPinch(stage, getVisibleItem) {
     stage.addEventListener(type, event => event.preventDefault(), { passive: false });
   }
 }
-if (!SINGLE_TARGET_PREVIEW) bindBookPinch($("ar-container"), () => {
-  const item = currentPivot();
-  return arReady && shownPage === activePage && item?.wrapper.visible && item.wrapper.parent?.visible ? item : null;
-});
+if (!SINGLE_TARGET_PREVIEW) {
+  bindBookPinch($("ar-container"), visibleBookItem);
+  for (const [id, factor] of [["zoomInBtn", BOOK_ZOOM_STEP], ["zoomOutBtn", 1 / BOOK_ZOOM_STEP]]) {
+    const button = $(id);
+    button.hidden = false;
+    button.onclick = () => {
+      const item = visibleBookItem();
+      if (item) setBookZoom(item, item.wrapper.scale.x * factor);
+    };
+  }
+}
 
 // Control Bar
 ["play", "pause", "ended"].forEach(ev => audio.addEventListener(ev, updatePlayUI));
