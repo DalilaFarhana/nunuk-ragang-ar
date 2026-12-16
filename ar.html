@@ -765,7 +765,7 @@ function showItem(pageNo) {
 
 // Recognition
 let hideTimer = 0, scanRevision = 0;
-// Keep narration across a short interruption, never a stale model pose.
+// Narration can outlast a brief interruption in the visual tracking.
 const LOST_GRACE_MS = 1700;
 const anchors = [];
 // Keep the unpublished Page 7 animation test single-target. The regular
@@ -778,6 +778,7 @@ let bookPoseSource = null;
 
 // Bridge brief misses without refreshing the timestamp of the last real pose.
 const BOOK_POSE_MAX_AGE_MS = 220;
+const BOOK_DISPLAY_HOLD_MS = 650;
 class BookPoseFilter {
   constructor() {
     this.position = new THREE.Vector3();
@@ -819,7 +820,6 @@ class BookPoseFilter {
       this.meanPosition.copy(this.position);
       this.meanRotation.copy(this.rotation);
       this.moving = this.turning = false;
-      this.shiftSince = this.turnSince = null;
     } else {
       // Average small fluctuations over time. Use the last two samples
       // to shorten the averaging window when the book moves quickly.
@@ -829,30 +829,24 @@ class BookPoseFilter {
       const turn = this.rotation.angleTo(this.midRotation);
       const moveGain = THREE.MathUtils.smoothstep(shift, 0.018, 0.048);
       const turnGain = THREE.MathUtils.smoothstep(turn, 0.04, 0.09);
-      const blend = 1 - Math.exp(-10 * dt);
-      this.meanPosition.lerp(this.nextPosition, blend + (1 - blend) * moveGain);
-      this.meanRotation.slerp(this.nextRotation, blend + (1 - blend) * turnGain);
+      // Smooth at rest, then shorten the averaging window during motion.
+      const moveBlend = 1 - Math.exp(-(this.moving ? 24 : 10) * dt);
+      const turnBlend = 1 - Math.exp(-(this.turning ? 24 : 10) * dt);
+      this.meanPosition.lerp(this.nextPosition, moveBlend + (1 - moveBlend) * moveGain);
+      this.meanRotation.slerp(this.nextRotation, turnBlend + (1 - turnBlend) * turnGain);
 
       // Separate release and settle thresholds prevent repeated starts at rest.
       const offset = this.position.distanceTo(this.meanPosition) / units;
       const angle = this.rotation.angleTo(this.meanRotation);
-      // Hold the displayed pose through small page flutter. Once unlocked,
-      // follow through until close to the new resting pose.
-      // Require sustained displacement for small moves, but follow large
-      // movements after two agreeing samples. Depth is noisier than XY.
-      const dx = this.meanPosition.x - this.position.x;
-      const dy = this.meanPosition.y - this.position.y;
-      const dz = this.meanPosition.z - this.position.z;
-      const displacement = Math.hypot(dx, dy, dz * 0.45) / units;
-      this.shiftSince = displacement > 0.032 ? (this.shiftSince ?? now) : null;
-      this.turnSince = angle > 0.085 ? (this.turnSince ?? now) : null;
+      // Unlock on two agreeing samples instead of waiting a fixed time.
+      // Test the midpoint too so alternating errors do not count as a move.
       this.moving = this.moving ? offset > 0.006 :
-        (displacement > 0.095 && shift > 0.075 &&
-          this.lastPosition.distanceTo(this.position) / units > 0.045) ||
-        (this.shiftSince !== null && now - this.shiftSince >= 110);
+        this.pageShift(this.nextPosition) > 0.032 &&
+        this.pageShift(this.lastPosition) > 0.024 &&
+        this.pageShift(this.midPosition) > 0.028;
       this.turning = this.turning ? angle > 0.014 :
-        (angle > 0.19 && turn > 0.15 && this.lastRotation.angleTo(this.rotation) > 0.09) ||
-        (this.turnSince !== null && now - this.turnSince >= 110);
+        this.rotation.angleTo(this.nextRotation) > 0.085 &&
+        this.rotation.angleTo(this.lastRotation) > 0.065 && turn > 0.075;
       if (this.moving) {
         this.position.lerp(this.meanPosition, 1 - Math.exp(-(15 + 85 * moveGain) * dt));
       }
@@ -867,6 +861,11 @@ class BookPoseFilter {
     this.time = now;
     this.ready = consistent;
     return this.ready;
+  }
+  pageShift(point) {
+    // Depth estimates fluctuate more than the in-plane coordinates.
+    return Math.hypot(point.x - this.position.x, point.y - this.position.y,
+      (point.z - this.position.z) * 0.45) / this.units;
   }
 }
 
@@ -928,10 +927,15 @@ function bindBookSpreadDetection(controller = mindar?.controller) {
       return detect.call(this, input, order);
     }
     // The two Page 12 variants must not consume both tracking slots.
+    if (performance.now() < nextSearch) return noMatch;
     const candidates = order.filter(index => !foundPages.has(CONFIG.targetMap[index]));
-    if (!candidates.length || performance.now() < nextSearch) return noMatch;
+    if (!candidates.length) return noMatch;
     try { return await detect.call(this, input, candidates); }
-    finally { nextSearch = performance.now() + 140; }
+    finally {
+      // Give the active tracker priority while a mobile device draws the story.
+      const showing = activePage && foundPages.has(activePage) && shownPage === activePage;
+      nextSearch = performance.now() + (constrainedScan && showing ? 300 : 140);
+    }
   };
 }
 
@@ -1055,6 +1059,29 @@ function selectFocusedPage(now) {
   const action = pageFocusChoice.step(pageFocusScores, activeTarget, now, CONFIG.targetMap, pageFocusAim);
   if (action.found >= 0) void onFound(action.found);
   else if (action.lost >= 0) onLost(action.lost);
+}
+
+// Hold only the last pose that passed the page visibility checks. Run after
+// focus selection so a held image cannot compete with a newly scanned page.
+const heldPose = { root: null, matrix: new THREE.Matrix4(), time: -Infinity };
+function bridgeTrackingGap(now) {
+  const root = anchors[activeTarget]?.presentation;
+  const filter = bookPoseSource?.filters[activeTarget];
+  if (!arReady || document.hidden || !root || !filter || shownPage !== activePage ||
+      !cache.get(shownPage)?.wrapper.visible) {
+    heldPose.root = null;
+    return;
+  }
+  if (root.visible) {
+    heldPose.root = root;
+    heldPose.matrix.copy(root.matrix);
+    // Use the camera sample time, never the render loop time.
+    heldPose.time = filter.time;
+  } else if (heldPose.root === root && now - heldPose.time <= BOOK_DISPLAY_HOLD_MS) {
+    root.matrix.copy(heldPose.matrix);
+    root.matrixWorldNeedsUpdate = true;
+    root.visible = true;
+  }
 }
 
 function currentPivot() { return cache.get(shownPage) || null; }
@@ -1339,6 +1366,7 @@ function startCameraWatch() {
 }
 
 function clearCameraScene() {
+  heldPose.root = null;
   pageFocusChoice.reset();
   bookPoseSource?.filters.forEach(filter => filter.reset());
   if (bookPoseSource) bookPoseSource.pending.length = 0;
@@ -1494,7 +1522,8 @@ async function startAR() {
         event.preventDefault();
         graphicsFailure(new Error("WEBGL_CONTEXT_LOST"));
       });
-      if (lowMemoryAR) renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.25));
+      // Keep the camera feed at its native size. Only limit the WebGL overlay.
+      if (constrainedScan) renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1));
 
       lighting = setupStoryLighting(THREE, renderer, scene, "ar");
 
@@ -1518,9 +1547,11 @@ async function startAR() {
         updateAnchorPoses(now);
         if (graphicsInterrupted) return;
         selectFocusedPage(now);
+        bridgeTrackingGap(now);
 
         const item = cache.get(shownPage);
-        if (item?.wrapper.visible && narrationPage === shownPage && captionPage === shownPage) {
+        if (item?.wrapper.visible && item.wrapper.parent?.visible &&
+            narrationPage === shownPage && captionPage === shownPage) {
           // Audio supplies the story clock. Neither the fixed page wrapper nor
           // the tracked parent is touched by the character/fire animations.
           const time = audio.currentTime;
