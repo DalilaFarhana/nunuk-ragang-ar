@@ -324,7 +324,7 @@ function applyStrings() {
   $("modelLabel").textContent = T.loading;
   setButtonLabel("zoomInBtn", lang === 'en' ? 'Enlarge model' : 'Besarkan model');
   setButtonLabel("zoomOutBtn", lang === 'en' ? 'Shrink model' : 'Kecilkan model');
-  const pinchTip = lang === 'en' ? 'Drag left or right with one finger to rotate the model 360°. Pinch with two fingers or tap + / − to zoom.' : 'Seret satu jari ke kiri atau kanan untuk memutar model 360°. Cubit atau renggangkan dua jari atau tekan + / − untuk zum.';
+  const pinchTip = lang === 'en' ? 'Drag left or right with one finger or twist two fingers to rotate 360°. Pinch to zoom.' : 'Seret satu jari ke kiri atau kanan atau putar dua jari untuk memusingkan model 360°. Cubit atau renggangkan dua jari untuk zum.';
   $("tips").innerHTML = [...T.tips, ...(SINGLE_TARGET_PREVIEW ? [] : [pinchTip])].map(x => `<li>${x}</li>`).join("");
   $("homeBtn").href = "index.html?lang=" + lang;
 
@@ -514,7 +514,7 @@ function copyRigidBookPose(out, tracked, units) {
 }
 // Align the actual rectangular bases to the sheet, not the scene bounds.
 // Angles are measured from the low-lying terrain edges of the shipped GLBs.
-const BOOK_BASE_ANGLES = [-180, 0, -137, -37.25, 0, 22.5, 0, 0, 28.4, 0, 0, -90];
+const BOOK_BASE_ANGLES = [-180, 0, -137, -37.25, 0, 22.5, 0, 0, 28.4, 0, 0, 90];
 const defaultBookAngle = pageNo => BOOK_BASE_ANGLES[pageNo - 1] ?? 0;
 // Static ground geometry measured from each shipped GLB, in book axes.
 // [width, depth, center X, center Y, bottom height]. Do not use the
@@ -531,7 +531,7 @@ const BOOK_FOOTPRINTS = [
   [10.103586,9.998404,0.148868,-0.107675,-0.000049],
   [13.747715,13.747715,0.399291,-0.175562,-2.636201],
   [6.800000,6.800000,0,0,-0.500000],
-  [6.895020,8.982428,0.065956,-0.006589,-0.000014]
+  [6.895020,8.982428,-0.065956,0.006589,-0.000014]
 ];
 
 // The model is strictly aligned with the book page: its orientation is entirely determined by the target pose calculated by MindAR.
@@ -776,7 +776,7 @@ const SINGLE_TARGET_PREVIEW = /(?:^|\/)ujian-halaman-7\.html$/.test(location.pat
 if (!SINGLE_TARGET_PREVIEW) CONFIG.targetMap = [...CONFIG.targetMap, 12];
 let bookPoseSource = null;
 
-// Never paint a stale screen-space pose while the live camera keeps moving.
+// Bridge brief misses without refreshing the timestamp of the last real pose.
 const BOOK_POSE_MAX_AGE_MS = 220;
 class BookPoseFilter {
   constructor() {
@@ -819,6 +819,7 @@ class BookPoseFilter {
       this.meanPosition.copy(this.position);
       this.meanRotation.copy(this.rotation);
       this.moving = this.turning = false;
+      this.shiftSince = this.turnSince = null;
     } else {
       // Average small fluctuations over time. Use the last two samples
       // to shorten the averaging window when the book moves quickly.
@@ -837,8 +838,21 @@ class BookPoseFilter {
       const angle = this.rotation.angleTo(this.meanRotation);
       // Hold the displayed pose through small page flutter. Once unlocked,
       // follow through until close to the new resting pose.
-      this.moving = offset > (this.moving ? 0.006 : 0.032);
-      this.turning = angle > (this.turning ? 0.014 : 0.085);
+      // Require sustained displacement for small moves, but follow large
+      // movements after two agreeing samples. Depth is noisier than XY.
+      const dx = this.meanPosition.x - this.position.x;
+      const dy = this.meanPosition.y - this.position.y;
+      const dz = this.meanPosition.z - this.position.z;
+      const displacement = Math.hypot(dx, dy, dz * 0.45) / units;
+      this.shiftSince = displacement > 0.032 ? (this.shiftSince ?? now) : null;
+      this.turnSince = angle > 0.085 ? (this.turnSince ?? now) : null;
+      this.moving = this.moving ? offset > 0.006 :
+        (displacement > 0.095 && shift > 0.075 &&
+          this.lastPosition.distanceTo(this.position) / units > 0.045) ||
+        (this.shiftSince !== null && now - this.shiftSince >= 110);
+      this.turning = this.turning ? angle > 0.014 :
+        (angle > 0.19 && turn > 0.15 && this.lastRotation.angleTo(this.rotation) > 0.09) ||
+        (this.turnSince !== null && now - this.turnSince >= 110);
       if (this.moving) {
         this.position.lerp(this.meanPosition, 1 - Math.exp(-(15 + 85 * moveGain) * dt));
       }
@@ -857,7 +871,6 @@ class BookPoseFilter {
 }
 
 function bindBookPoseSource() {
-  if (SINGLE_TARGET_PREVIEW) return;
   const scanner = mindar;
   const controller = scanner?.controller;
   const rawPose = controller?._glModelViewMatrix;
@@ -885,7 +898,9 @@ function bindBookPoseSource() {
         const filter = source.filters[index] ||= new BookPoseFilter();
         source.raw.fromArray(raw).multiply(post);
         filter.sample(source.raw, frame.units, performance.now());
-      } else source.filters[index]?.reset();
+      } else if (!event.worldMatrix || !source.filters[index]?.visibleAt(performance.now())) {
+        source.filters[index]?.reset();
+      }
       source.pending[index] = null;
     }
     return forward.call(this, event);
@@ -926,10 +941,7 @@ function updateAnchorPoses(now) {
     const anchor = anchors[i];
     let tracked = false;
     if (anchor.group.visible) {
-      if (SINGLE_TARGET_PREVIEW) {
-        const frame = readTargetFrame(mindar.postMatrixs?.[i]);
-        tracked = !!frame && copyRigidBookPose(anchor.presentation.matrix, anchor.group.matrix, frame.units);
-      } else if (bookPoseSource?.controller === controller && controller?.trackingStates?.[i]?.isTracking === true) {
+      if (bookPoseSource?.controller === controller && controller) {
         const filter = bookPoseSource.filters[i];
         tracked = !!filter?.visibleAt(now);
         if (tracked) anchor.presentation.matrix.copy(filter.matrix);
@@ -1657,19 +1669,39 @@ function bindBookGestures(stage, getVisibleItem) {
       return;
     }
     drag = null;
-    const [a, b] = [touches[0], touches[1]];
+    const [a, b] = [...touches].sort((a,b) => a.identifier - b.identifier);
     const distance = span(a, b);
+    const angle = Math.atan2(b.clientY - a.clientY, b.clientX - a.clientX);
     if (!pinch) {
       if (distance < 12) return;
-      pinch = { item, distance, zoom: item.wrapper.scale.x, ids: [a.identifier, b.identifier] };
+      pinch = { item, distance, angle, yaw: item.userYaw ?? 0, zoom: item.wrapper.scale.x, ids: [a.identifier, b.identifier] };
       return;
     }
     if (!pinch.ids.includes(a.identifier) || !pinch.ids.includes(b.identifier)) { pinch = null; blocked = true; return; }
     setBookZoom(item, pinch.zoom * distance / pinch.distance);
+    if (distance >= 12) {
+      item.userYaw = pinch.yaw + pinch.angle - angle;
+      applyPivot(item);
+    }
   };
+  // Use native touch events on phones even if PointerEvent is also present.
+  // Capture before the AR canvas, excluding controls and dialogs.
+  const nativeTouch = 'ontouchstart' in window;
+  if (nativeTouch) {
+    const onStage = t => stage.contains(t.target) ||
+      (t.target instanceof Element && !t.target.closest('button,a,.sheet,.controls,.topbar,.hint,.loading-pill'));
+    for (const type of ['touchstart','touchmove','touchend','touchcancel']) {
+      window.addEventListener(type, event => {
+        if (!Array.from(event.changedTouches).some(onStage)) return;
+        if (event.cancelable) event.preventDefault();
+        update(Array.from(event.touches).filter(onStage), type === 'touchstart');
+      }, { passive: false, capture: true });
+    }
+  }
   if (window.PointerEvent) {
     const fingers = new Map();
     const track = event => {
+      if (nativeTouch && event.pointerType === 'touch') return;
       const { pointerId: identifier, clientX, clientY, type } = event;
       if (type === 'pointerdown') {
         if (event.button !== 0) return;
@@ -1685,20 +1717,13 @@ function bindBookGestures(stage, getVisibleItem) {
     for (const type of ['pointerdown','pointermove','pointerup','pointercancel','lostpointercapture']) {
       stage.addEventListener(type, track, true);
     }
-  } else {
-    for (const type of ['touchstart','touchmove','touchend','touchcancel']) {
-      stage.addEventListener(type, event => {
-        if (event.cancelable) event.preventDefault();
-        update(Array.from(event.touches).filter(t => stage.contains(t.target)), type === 'touchstart');
-      }, { passive: false, capture: true });
-    }
   }
   for (const type of ['gesturestart','gesturechange','gestureend']) {
     stage.addEventListener(type, event => event.preventDefault(), { passive: false });
   }
 }
+bindBookGestures($("ar-container"), visibleBookItem);
 if (!SINGLE_TARGET_PREVIEW) {
-  bindBookGestures($("ar-container"), visibleBookItem);
   for (const [id, factor] of [["zoomInBtn", BOOK_ZOOM_STEP], ["zoomOutBtn", 1 / BOOK_ZOOM_STEP]]) {
     const button = $(id);
     button.hidden = false;
