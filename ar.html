@@ -317,14 +317,14 @@ function applyStrings() {
   $("errView3d").href = "viewer.html?lang=" + lang;
   $("retryBtn").textContent = T.retry;
   setButtonLabel("replayBtn", T.replay);
-  setButtonLabel("resetBtn", SINGLE_TARGET_PREVIEW ? T.reset : (lang === 'en' ? 'Reset model size' : 'Kembalikan saiz model'));
+  setButtonLabel("resetBtn", SINGLE_TARGET_PREVIEW ? T.reset : (lang === 'en' ? 'Reset model size and rotation' : 'Kembalikan saiz dan sudut asal model'));
   setButtonLabel("homeBtn", ({ en: "Back", bm: "Kembali", dsn: "Nakatalib" })[lang]);
   setButtonLabel("muteBtn", ({ en: "Mute narration", bm: "Senyapkan narasi", dsn: "Ponompodo do suara" })[lang]);
   $("controls").setAttribute("aria-label", ({ en: "AR controls", bm: "Kawalan AR", dsn: "Kawalan AR" })[lang]);
   $("modelLabel").textContent = T.loading;
   setButtonLabel("zoomInBtn", lang === 'en' ? 'Enlarge model' : 'Besarkan model');
   setButtonLabel("zoomOutBtn", lang === 'en' ? 'Shrink model' : 'Kecilkan model');
-  const pinchTip = lang === 'en' ? 'Pinch with two fingers or tap + / − to resize the model.' : 'Cubit dua jari atau tekan + / − untuk ubah saiz model.';
+  const pinchTip = lang === 'en' ? 'Drag left or right with one finger to rotate the model 360°. Pinch with two fingers or tap + / − to zoom.' : 'Seret satu jari ke kiri atau kanan untuk memutar model 360°. Cubit atau renggangkan dua jari atau tekan + / − untuk zum.';
   $("tips").innerHTML = [...T.tips, ...(SINGLE_TARGET_PREVIEW ? [] : [pinchTip])].map(x => `<li>${x}</li>`).join("");
   $("homeBtn").href = "index.html?lang=" + lang;
 
@@ -544,7 +544,7 @@ function applyPivot(item) {
   // Use the nearest aligned orientation so each story retains its facing.
   // Apply these starting angles in book coordinates, before the live anchor transform.
   const homeAz = defaultBookAngle(item.pageNo);
-  item.wrapper.rotation.set(Math.PI / 2, homeAz * Math.PI / 180, 0);
+  item.wrapper.rotation.set(Math.PI / 2, homeAz * Math.PI / 180 + (item.userYaw ?? 0), 0);
 }
 
 let gltfLoader = null;
@@ -1046,6 +1046,7 @@ function selectFocusedPage(now) {
 function currentPivot() { return cache.get(shownPage) || null; }
 function resetView(item) {
   if (!item) return;
+  item.userYaw = 0;
   applyPivot(item);
   setBookZoom(item, 1);
 }
@@ -1627,19 +1628,39 @@ function setBookZoom(item, value) {
 }
 
 // Touch events work in Safari as well as Pointer Events-enabled browsers.
-// Only the wrapper scale changes: leave the camera and marker pose alone.
-function bindBookPinch(stage, getVisibleItem) {
-  let pinch = null, blocked = false;
+// Keep gestures on the model wrapper, independent of the tracked page.
+function bindBookGestures(stage, getVisibleItem) {
+  let drag = null, pinch = null, blocked = false;
   const span = (a, b) => Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
   const update = event => {
     const touches = Array.from(event.touches, touch => touch).filter(touch => stage.contains(touch.target));
-    if (touches.length < 2) { pinch = null; blocked = false; return; }
+    if (!touches.length) { drag = pinch = null; blocked = false; return; }
     if (event.cancelable) event.preventDefault();
-    if (touches.length !== 2) { pinch = null; blocked = true; return; }
     if (blocked) return;
     const item = getVisibleItem();
-    if (pinch && item !== pinch.item) { pinch = null; blocked = true; return; }
-    if (!item) { blocked = true; return; }
+    if (!item || touches.length > 2 || (drag && drag.item !== item) || (pinch && pinch.item !== item)) {
+      drag = pinch = null;
+      blocked = true;
+      return;
+    }
+    if (touches.length === 1) {
+      // Lift both fingers after zooming to avoid an accidental turn.
+      if (pinch) { pinch = null; blocked = true; return; }
+      const finger = touches[0];
+      if (!drag) {
+        if (event.type === 'touchstart') {
+          drag = { item, id: finger.identifier, x: finger.clientX, yaw: item.userYaw ?? 0 };
+        }
+        return;
+      }
+      if (finger.identifier !== drag.id) { drag = null; blocked = true; return; }
+      const dx = finger.clientX - drag.x;
+      const turn = 2 * Math.PI;
+      item.userYaw = (drag.yaw + dx * turn / Math.max(1, stage.clientWidth * 0.8)) % turn;
+      applyPivot(item);
+      return;
+    }
+    drag = null;
     const [a, b] = [touches[0], touches[1]];
     const distance = span(a, b);
     if (!pinch) {
@@ -1651,14 +1672,14 @@ function bindBookPinch(stage, getVisibleItem) {
     setBookZoom(item, pinch.zoom * distance / pinch.distance);
   };
   for (const type of ['touchstart','touchmove','touchend','touchcancel']) {
-    stage.addEventListener(type, type === 'touchcancel' ? event => { pinch = null; blocked = event.touches.length >= 2; } : update, { passive: false });
+    stage.addEventListener(type, type === 'touchcancel' ? event => { drag = pinch = null; blocked = event.touches.length > 0; } : update, { passive: false });
   }
   for (const type of ['gesturestart','gesturechange','gestureend']) {
     stage.addEventListener(type, event => event.preventDefault(), { passive: false });
   }
 }
 if (!SINGLE_TARGET_PREVIEW) {
-  bindBookPinch($("ar-container"), visibleBookItem);
+  bindBookGestures($("ar-container"), visibleBookItem);
   for (const [id, factor] of [["zoomInBtn", BOOK_ZOOM_STEP], ["zoomOutBtn", 1 / BOOK_ZOOM_STEP]]) {
     const button = $(id);
     button.hidden = false;
