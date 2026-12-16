@@ -468,29 +468,41 @@ const USE_LRU = constrainedScan ? 1 : 2;
 const heavyStoryPages = new Set([1,6,10,11]);
 let scanDecodeTail = Promise.resolve();
 
-// Lock the scene root to its book pose. Animations run inside this root;
-// phone movement changes only the tracked camera-to-paper transform.
-// MindAR's anchor is one printed-image width. Estimate the paper size from
-// the photographed print, then use the physical A5 aspect ratio (148 × 210).
-const A5_PAGE_WIDTH = 1.38;
-const BOOK_PAGE_HEIGHT = A5_PAGE_WIDTH * 210 / 148;
-const A5_CENTER_Y = -0.035;
-const BOOK_SURFACE_GAP = 0.008;
+// All 12 targets are full pages. MindAR centers each target and uses one
+// image width as one scene unit. Read each fixed frame after the targets load.
+const BOOK_SAFE_FILL = 0.98;
+const BOOK_SURFACE_GAP = 0.002;
+function readTargetFrame(postMatrix) {
+  // The bundled MindAR composes T(w/2,h/2,0) * S(w,w,w).
+  const width = postMatrix?.elements[0];
+  const height = 2 * postMatrix?.elements[13];
+  if (!(Number.isFinite(width) && width > 0 && Number.isFinite(height) && height > 0)) return null;
+  return { units: width, pageHeight: height / width };
+}
+
+// Filtered pose matrices can contain shear and unequal axis lengths. Keep
+// their center and orientation, but restore an orthogonal, fixed-scale basis.
+const poseX = new THREE.Vector3(), poseY = new THREE.Vector3(), poseZ = new THREE.Vector3();
+function copyRigidBookPose(out, tracked, units) {
+  const e = tracked.elements;
+  if (!e.every(Number.isFinite) || Math.abs(e[15] - 1) > 1e-5 ||
+      Math.abs(e[3]) + Math.abs(e[7]) + Math.abs(e[11]) > 1e-5 || e[14] >= 0) return false;
+  poseX.set(e[0], e[1], e[2]).multiplyScalar(1 / units);
+  poseY.set(e[4], e[5], e[6]).multiplyScalar(1 / units);
+  if (poseX.lengthSq() < 1e-8) return false;
+  poseX.normalize();
+  poseY.addScaledVector(poseX, -poseX.dot(poseY));
+  if (poseY.lengthSq() < 1e-8) return false;
+  poseY.normalize();
+  poseZ.crossVectors(poseX, poseY);
+  if (!((poseZ.x * e[8] + poseZ.y * e[9] + poseZ.z * e[10]) / units > 1e-4)) return false;
+  out.makeBasis(poseX.multiplyScalar(units), poseY.multiplyScalar(units), poseZ.multiplyScalar(units));
+  out.setPosition(e[12], e[13], e[14]);
+  return true;
+}
 // Align the actual rectangular bases to the sheet, not the scene bounds.
 // Angles are measured from the low-lying terrain edges of the shipped GLBs.
 const BOOK_BASE_ANGLES = [-180, 0, -180, -34.0, 0, 22.5, -1.8, 0, 28.4, 0, 0, -90];
-// [width, depth, center X, center Z] of the measured terrain. Width/depth
-// are in the aligned book axes; center is in the original model axes.
-const BOOK_TERRAIN = [
-  [47.83058,49.42099,-1.35079,0.04762], [8.1,8.1,0.05,0.05],
-  [47.89128,49.45968,-1.37749,0.03143], [1.6718,1.87728,-0.03501,0.00598],
-  [5.80051,5.80051,0.2555,0.12001], [16.84685,16.85808,0.01233,0.0442],
-  [11.93576,11.69987,-0.07889,-0.67718], [4.6103,4.54031,-0.16408,-0.3836],
-  [10.10359,9.9984,0.07974,0.16552], [13.98681,13.98681,0.51884,0.29511],
-  [6.85,6.85,0.025,0.025],
-  // Page 12: fit the main terrain, not the river that sticks out from it.
-  [7.01376,7.0,-0.56,-0.04612]
-];
 const defaultBookAngle = pageNo => BOOK_BASE_ANGLES[pageNo - 1] ?? 0;
 
 // The model is strictly aligned with the book page: its orientation is entirely determined by the target pose calculated by MindAR.
@@ -541,26 +553,26 @@ function getLoader() {
   return gltfLoader;
 }
 
-// Fit the model footprint on the paper. Ignore tree/character height when
-// computing scale, and preserve the model's proportions and starting angle.
-function normalizeModel(model, pageNo) {
+// Measure the actual model's top-down footprint in book axes at load time.
+// Fit it once using a separate group; animated nodes keep their authored TRS.
+function makeBookMount(model, page, pageHeight) {
+  const wrapper = new THREE.Group();
+  const mount = new THREE.Group();
+  wrapper.add(mount);
+  mount.add(model);
+  applyPivot({ wrapper, pageNo: page.page });
   const box = getStoryBounds(THREE, model);
-  if (box.isEmpty()) return null;
+  if (box.isEmpty()) throw new Error("EMPTY_STORY_MODEL");
   const size = box.getSize(new THREE.Vector3());
   const center = box.getCenter(new THREE.Vector3());
-  const page = CONFIG.pages.find(p => p.page === pageNo);
-  const terrain = (!page?.arModel && page?.bookTerrain) || BOOK_TERRAIN[pageNo - 1];
-  const [width, depth, centerX, centerZ] = terrain || [size.x, size.z, center.x, center.z];
-  const s = width > 1e-6 && depth > 1e-6
-    ? 1.025 * Math.max(A5_PAGE_WIDTH / width, BOOK_PAGE_HEIGHT / depth)
-    : 1 / (Math.max(size.x, size.y, size.z) || 1);
-  model.scale.setScalar(s);
-  // Center the model horizontally; vertically align the bottom of the model with the book page plane (previously, it was aligned using the geometric center).
-  // Half of the model would extend below the page, making it appear misaligned and "not centered."
-  model.position.set(-centerX * s, -box.min.y * s, -centerZ * s);
-  box.min.multiplyScalar(s).add(model.position);
-  box.max.multiplyScalar(s).add(model.position);
-  return box;
+  const scale = BOOK_SAFE_FILL * Math.min(1 / size.x, pageHeight / size.y);
+  if (!(Number.isFinite(scale) && scale > 0)) throw new Error("INVALID_STORY_FOOTPRINT");
+  mount.scale.setScalar(scale);
+  // The paper is XY; center the footprint and place its underside on the page.
+  mount.position.set(-center.x * scale, -center.y * scale, -box.min.z * scale)
+    .applyQuaternion(wrapper.quaternion.clone().invert());
+  wrapper.position.z = BOOK_SURFACE_GAP;
+  return wrapper;
 }
 
 function disposeItem(item) {
@@ -603,8 +615,10 @@ function arModelPath(page) { return page.arModel || page.model; }
 
 function loadPageModel(pageNo) {
   const pageData = CONFIG.pages[pageNo - 1];
-  const anchor = anchors[pageNo - 1];
-  if (!pageData || !anchor) return Promise.reject(new Error("no page"));
+  const targetIndex = CONFIG.targetMap.indexOf(pageNo);
+  const anchor = anchors[targetIndex];
+  const frame = readTargetFrame(mindar?.postMatrixs?.[targetIndex]);
+  if (!pageData || !anchor || !frame) return Promise.reject(new Error("NO_BOOK_FRAME"));
   if (pendingLoads.has(pageNo) && !modelTransfers.get(pageNo)?.signal.aborted) return pendingLoads.get(pageNo);
   const controller = new AbortController();
   modelTransfers.set(pageNo, controller);
@@ -657,11 +671,9 @@ function loadPageModel(pageNo) {
     if (pageNo === 1 || pageNo === 3 || pageNo === 7 || pageNo === 11 || pageData.arBaked) model.traverse(node => {
       if (node.isSkinnedMesh) node.frustumCulled = false;
     });
-    normalizeModel(model, pageNo);
-
-    const wrapper = new THREE.Group(); // Fixed A5 placement, independent of animated model nodes.
-    wrapper.position.set(0, A5_CENTER_Y, BOOK_SURFACE_GAP);
-    wrapper.add(model);
+    let wrapper;
+    try { wrapper = makeBookMount(model, pageData, frame.pageHeight); }
+    catch (error) { disposeItem({ model, wrapper: new THREE.Group() }); throw error; }
     wrapper.visible = false;
     anchor.presentation.add(wrapper);
 
@@ -727,13 +739,11 @@ const anchors = [];
 function updateAnchorPoses() {
   for (let i = 0; i < anchors.length; i++) {
     const anchor = anchors[i];
-    const matrix = anchor.group.matrix;
-    const tracked = anchor.group.visible && matrix.elements.every(Number.isFinite) &&
-        Math.abs(matrix.determinant()) >= 1e-10;
+    if (!anchor.group.visible) { anchor.presentation.visible = false; continue; }
+    const frame = readTargetFrame(mindar?.postMatrixs?.[i]);
+    const tracked = !!frame && copyRigidBookPose(anchor.presentation.matrix, anchor.group.matrix, frame.units);
     anchor.presentation.visible = tracked;
-    if (!tracked) continue;
-    anchor.presentation.matrix.copy(matrix);
-    anchor.presentation.matrixWorldNeedsUpdate = true;
+    if (tracked) anchor.presentation.matrixWorldNeedsUpdate = true;
   }
 }
 
@@ -843,13 +853,10 @@ function onLost(ai) {
 // Let MindAR handle the calculations itself (it scales the video to cover while maintaining consistent projection). Do not manually modify the aspect ratio or field of view (FOV).
 // Otherwise, the camera view may become misaligned, causing the 3D model to no longer match the position of the book page.
 function refit() {
-  if (!mindar) return;
-  applyPivot(currentPivot());
-  try { mindar.resize(); return; } catch (e) {}
-  if (!renderer || !camera) return;
-  renderer.setSize(window.innerWidth, window.innerHeight);
-  camera.aspect = window.innerWidth / window.innerHeight;
-  camera.updateProjectionMatrix();
+  if (!mindar?.controller || !mindar.video?.videoWidth || !mindar.video?.videoHeight ||
+      !mindar.container.clientWidth || !mindar.container.clientHeight) return;
+  // Keep the camera crop and 3D projection tied to the same viewport.
+  mindar.resize();
 }
 
 // Initialization
@@ -1170,7 +1177,7 @@ async function startAR() {
       CONFIG.targetMap.forEach((_pageNo, i) => {
         const anchor = mindar.addAnchor(i);
         // This MindAR build assigns .matrix directly without marking the world
-        // matrix dirty. Copy each live pose and invalidate it before rendering.
+        // matrix dirty. Apply the rigid pose to a separate presentation root.
         anchor.presentation = new THREE.Group();
         anchor.presentation.matrixAutoUpdate = false;
         anchor.presentation.visible = false;
@@ -1186,7 +1193,7 @@ async function startAR() {
 
         const item = cache.get(shownPage);
         if (item?.wrapper.visible && narrationPage === shownPage && captionPage === shownPage) {
-          // Audio supplies the story clock. Neither the fixed A5 wrapper nor
+          // Audio supplies the story clock. Neither the fixed page wrapper nor
           // the tracked parent is touched by the character/fire animations.
           const time = audio.currentTime;
           if (Number.isFinite(time) && time !== item.storyTime) {
@@ -1357,7 +1364,7 @@ if (params.get("debug") === "1") {
     const v = document.querySelector("#ar-container video");
     let out = "found " + (activePage || "-") + "  video " + (v ? v.videoWidth + "x" + v.videoHeight : "-");
     const item = currentPivot();
-    if (item) out += "\nA5 locked · animation " + item.storyTime.toFixed(2) + " s";
+    if (item) out += "\nPage anchored · animation " + item.storyTime.toFixed(2) + " s";
     if (renderer) out += "\npixel ratio " + renderer.getPixelRatio() + " textures " + renderer.info.memory.textures;
     out += "\n" + (lowMemoryAR ? "iOS memory mode" : "standard mode");
     dbgEl.textContent = out;
