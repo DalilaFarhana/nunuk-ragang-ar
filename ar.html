@@ -797,7 +797,11 @@ class BookPoseFilter {
     this.matrix = new THREE.Matrix4();
     this.reset();
   }
-  reset() { this.ready = false; this.time = -Infinity; this.units = 0; }
+  reset() {
+    this.ready = false;
+    this.time = this.acceptedAt = -Infinity;
+    this.units = 0;
+  }
   visibleAt(now) { return this.ready && now >= this.time && now - this.time <= BOOK_POSE_MAX_AGE_MS; }
   sample(rawAnchor, units, now) {
     if (!Number.isFinite(now) || !(units > 0) || !copyRigidBookPose(this.rigid, rawAnchor, units)) {
@@ -813,41 +817,56 @@ class BookPoseFilter {
       this.lastRotation.angleTo(this.nextRotation) <= 0.22 + 2.1 * dt &&
       Math.abs(Math.log(this.nextPosition.z / this.lastPosition.z)) <= 0.15 + 1.4 * dt;
 
-    if (!consistent || !this.ready) {
-      // First frame after a loss/jump is only a candidate. Do not fly the old
-      // model across the screen to reach a potentially incorrect detection.
-      this.position.copy(this.nextPosition);
-      this.rotation.copy(this.nextRotation);
+    if (!consistent) {
+      // A single bad estimate must not replace the locked pose. Keep only
+      // the candidate until a second sample confirms the page.
+      if (units !== this.units) this.acceptedAt = -Infinity;
+      this.lastPosition.copy(this.nextPosition);
+      this.lastRotation.copy(this.nextRotation);
+      this.units = units;
+      this.time = now;
+      this.ready = false;
+      return false;
+    }
+    this.midPosition.lerpVectors(this.lastPosition, this.nextPosition, 0.5);
+    this.midRotation.copy(this.lastRotation).slerp(this.nextRotation, 0.5);
+    if (now - this.acceptedAt > BOOK_DISPLAY_HOLD_MS) {
+      this.position.copy(this.midPosition);
+      this.rotation.copy(this.midRotation);
       this.meanPosition.copy(this.position);
       this.meanRotation.copy(this.rotation);
       this.moving = this.turning = false;
     } else {
-      // Average small fluctuations over time. Use the last two samples
-      // to shorten the averaging window when the book moves quickly.
-      this.midPosition.lerpVectors(this.lastPosition, this.nextPosition, 0.5);
-      this.midRotation.copy(this.lastRotation).slerp(this.nextRotation, 0.5);
-      const shift = this.position.distanceTo(this.midPosition) / units;
+      // The page normal's camera-space Z is 1 when viewed straight down.
+      // Blend from a firm lock within 12 degrees to side tracking at 28.
+      // Rotation around the page normal and manual gestures do not affect it.
+      const { x, y } = this.midRotation;
+      const faceOn = THREE.MathUtils.smoothstep(1 - 2 * (x * x + y * y), 0.883, 0.978);
+      const moveLimit = 0.016 + 0.030 * faceOn;
+      const turnLimit = 0.040 + 0.065 * faceOn;
+      const shift = this.pageShift(this.midPosition);
       const turn = this.rotation.angleTo(this.midRotation);
-      const moveGain = THREE.MathUtils.smoothstep(shift, 0.018, 0.048);
-      const turnGain = THREE.MathUtils.smoothstep(turn, 0.04, 0.09);
-      // Smooth at rest, then shorten the averaging window during motion.
+      const moveGain = THREE.MathUtils.smoothstep(shift, moveLimit * 0.5, moveLimit * 1.6);
+      const turnGain = THREE.MathUtils.smoothstep(turn, turnLimit * 0.5, turnLimit * 1.6);
       const moveBlend = 1 - Math.exp(-(this.moving ? 24 : 10) * dt);
       const turnBlend = 1 - Math.exp(-(this.turning ? 24 : 10) * dt);
       this.meanPosition.lerp(this.nextPosition, moveBlend + (1 - moveBlend) * moveGain);
       this.meanRotation.slerp(this.nextRotation, turnBlend + (1 - turnBlend) * turnGain);
 
-      // Separate release and settle thresholds prevent repeated starts at rest.
-      const offset = this.position.distanceTo(this.meanPosition) / units;
-      const angle = this.rotation.angleTo(this.meanRotation);
+      // Settle sooner when returning overhead, before wobble restarts motion.
+      const settle = 0.27 + 0.18 * faceOn;
+      // The running mean can lag a new movement at high frame rates.
+      // Keep following while the most recent pair is still far away.
+      const offset = Math.max(this.pageShift(this.meanPosition), 0.85 * shift);
+      const angle = Math.max(this.rotation.angleTo(this.meanRotation), 0.85 * turn);
       // Unlock on two agreeing samples instead of waiting a fixed time.
       // Test the midpoint too so alternating errors do not count as a move.
-      this.moving = this.moving ? offset > 0.006 :
-        this.pageShift(this.nextPosition) > 0.032 &&
-        this.pageShift(this.lastPosition) > 0.024 &&
-        this.pageShift(this.midPosition) > 0.028;
-      this.turning = this.turning ? angle > 0.014 :
-        this.rotation.angleTo(this.nextRotation) > 0.085 &&
-        this.rotation.angleTo(this.lastRotation) > 0.065 && turn > 0.075;
+      this.moving = this.moving ? offset > moveLimit * settle :
+        shift > moveLimit * 0.9 && this.pageShift(this.nextPosition) > moveLimit &&
+        this.pageShift(this.lastPosition) > moveLimit * 0.75;
+      this.turning = this.turning ? angle > turnLimit * settle :
+        turn > turnLimit * 0.9 && this.rotation.angleTo(this.nextRotation) > turnLimit &&
+        this.rotation.angleTo(this.lastRotation) > turnLimit * 0.75;
       if (this.moving) {
         this.position.lerp(this.meanPosition, 1 - Math.exp(-(15 + 85 * moveGain) * dt));
       }
@@ -859,9 +878,9 @@ class BookPoseFilter {
     this.lastRotation.copy(this.nextRotation);
     this.matrix.compose(this.position, this.rotation, this.uniform.setScalar(units));
     this.units = units;
-    this.time = now;
-    this.ready = consistent;
-    return this.ready;
+    this.time = this.acceptedAt = now;
+    this.ready = true;
+    return true;
   }
   pageShift(point) {
     // Depth estimates fluctuate more than the in-plane coordinates.
@@ -898,8 +917,15 @@ function bindBookPoseSource() {
         const filter = source.filters[index] ||= new BookPoseFilter();
         source.raw.fromArray(raw).multiply(post);
         filter.sample(source.raw, frame.units, performance.now());
-      } else if (!event.worldMatrix || !source.filters[index]?.visibleAt(performance.now())) {
-        source.filters[index]?.reset();
+      } else if (source.filters[index]) {
+        const filter = source.filters[index];
+        const now = performance.now();
+        if (now - filter.acceptedAt > BOOK_DISPLAY_HOLD_MS) filter.reset();
+        else if (!event.worldMatrix || !filter.visibleAt(now)) {
+          // Require fresh confirmation on return, retaining the last lock.
+          filter.ready = false;
+          filter.time = -Infinity;
+        }
       }
       source.pending[index] = null;
     }
