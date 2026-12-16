@@ -776,9 +776,8 @@ const SINGLE_TARGET_PREVIEW = /(?:^|\/)ujian-halaman-7\.html$/.test(location.pat
 if (!SINGLE_TARGET_PREVIEW) CONFIG.targetMap = [...CONFIG.targetMap, 12];
 let bookPoseSource = null;
 
-// Use a rigid transform and a motion-dependent gain: suppress small pose
-// noise while steady, but follow a deliberate pan/tilt without the bundled
-// five-sample matrix filter's visible trail. Never interpolate model scale.
+// Never paint a stale screen-space pose while the live camera keeps moving.
+const BOOK_POSE_MAX_AGE_MS = 220;
 class BookPoseFilter {
   constructor() {
     this.position = new THREE.Vector3();
@@ -792,42 +791,42 @@ class BookPoseFilter {
     this.matrix = new THREE.Matrix4();
     this.reset();
   }
-  reset() { this.ready = false; this.time = 0; this.units = 0; this.skippedJump = false; }
+  reset() { this.ready = false; this.time = -Infinity; this.units = 0; }
+  visibleAt(now) { return this.ready && now >= this.time && now - this.time <= BOOK_POSE_MAX_AGE_MS; }
   sample(rawAnchor, units, now) {
     if (!Number.isFinite(now) || !(units > 0) || !copyRigidBookPose(this.rigid, rawAnchor, units)) {
       this.reset(); return false;
     }
     this.rigid.decompose(this.nextPosition, this.nextRotation, this.uniform);
     this.nextRotation.normalize();
-    const elapsed = (now - this.time) / 1000;
-    if (!this.ready || units !== this.units || elapsed > 0.35 || elapsed <= 0) {
+    const elapsed = now - this.time;
+    const dt = THREE.MathUtils.clamp(elapsed / 1000, 1 / 120, 0.10);
+    const consecutive = units === this.units && elapsed > 0 && elapsed <= BOOK_POSE_MAX_AGE_MS;
+    const consistent = consecutive &&
+      this.lastPosition.distanceTo(this.nextPosition) / units <= 0.22 + 2.4 * dt &&
+      this.lastRotation.angleTo(this.nextRotation) <= 0.22 + 2.1 * dt &&
+      Math.abs(Math.log(this.nextPosition.z / this.lastPosition.z)) <= 0.15 + 1.4 * dt;
+
+    if (!consistent || !this.ready) {
+      // First frame after a loss/jump is only a candidate. Do not fly the old
+      // model across the screen to reach a potentially incorrect detection.
       this.position.copy(this.nextPosition);
       this.rotation.copy(this.nextRotation);
-      this.skippedJump = false;
     } else {
-      // Ignore one implausible single-frame estimate, not sustained movement.
-      const jump = Math.max(this.lastPosition.distanceTo(this.nextPosition) / units,
-                            0.55 * this.lastRotation.angleTo(this.nextRotation));
-      if (!this.skippedJump && jump > 0.30 + 2.0 * elapsed) {
-        this.skippedJump = true;
-        return true;
-      }
-      this.skippedJump = false;
-      const dt = THREE.MathUtils.clamp(elapsed, 1 / 120, 0.10);
-      const error = Math.max(this.position.distanceTo(this.nextPosition) / units,
-                             0.55 * this.rotation.angleTo(this.nextRotation));
-      const motion = THREE.MathUtils.smoothstep(error, 0.012, 0.066);
-      const alpha = 1 - Math.exp(-THREE.MathUtils.lerp(5, 62, motion) * dt);
-      this.position.lerp(this.nextPosition, alpha);
-      this.rotation.slerp(this.nextRotation, alpha).normalize();
+      const positionError = this.position.distanceTo(this.nextPosition) / units;
+      const angleError = this.rotation.angleTo(this.nextRotation);
+      const motion = THREE.MathUtils.smoothstep(Math.max(positionError, 0.55 * angleError), 0.010, 0.055);
+      const alpha = 1 - Math.exp(-THREE.MathUtils.lerp(5, 100, motion) * dt);
+      if (positionError > 0.0035) this.position.lerp(this.nextPosition, alpha);
+      if (angleError > 0.008) this.rotation.slerp(this.nextRotation, alpha).normalize();
     }
     this.lastPosition.copy(this.nextPosition);
     this.lastRotation.copy(this.nextRotation);
     this.matrix.compose(this.position, this.rotation, this.uniform.setScalar(units));
     this.units = units;
     this.time = now;
-    this.ready = true;
-    return true;
+    this.ready = consistent;
+    return this.ready;
   }
 }
 
@@ -853,9 +852,12 @@ function bindBookPoseSource() {
     if (event?.type === 'updateMatrix' && anchors[index]) {
       const post = scanner.postMatrixs?.[index];
       const frame = readTargetFrame(post);
-      if (event.worldMatrix && frame) {
+      const raw = source.pending[index];
+      // MindAR keeps sending non-null matrices for up to 15 missed frames.
+      // Only its live tracking state distinguishes them from new solutions.
+      if (event.worldMatrix && raw && frame && controller.trackingStates?.[index]?.isTracking === true) {
         const filter = source.filters[index] ||= new BookPoseFilter();
-        source.raw.fromArray(source.pending[index] || event.worldMatrix).multiply(post);
+        source.raw.fromArray(raw).multiply(post);
         filter.sample(source.raw, frame.units, performance.now());
       } else source.filters[index]?.reset();
       source.pending[index] = null;
@@ -892,15 +894,21 @@ function bindBookSpreadDetection(controller = mindar?.controller) {
   };
 }
 
-function updateAnchorPoses() {
+function updateAnchorPoses(now) {
+  const controller = mindar?.controller;
   for (let i = 0; i < anchors.length; i++) {
     const anchor = anchors[i];
-    if (!anchor.group.visible) { anchor.presentation.visible = false; continue; }
-    const frame = readTargetFrame(mindar?.postMatrixs?.[i]);
-    const filter = bookPoseSource?.controller === mindar?.controller ? bookPoseSource?.filters[i] : null;
-    const filtered = !!filter?.ready;
-    if (filtered) anchor.presentation.matrix.copy(filter.matrix);
-    const tracked = filtered || (!!frame && copyRigidBookPose(anchor.presentation.matrix, anchor.group.matrix, frame.units));
+    let tracked = false;
+    if (anchor.group.visible) {
+      if (SINGLE_TARGET_PREVIEW) {
+        const frame = readTargetFrame(mindar.postMatrixs?.[i]);
+        tracked = !!frame && copyRigidBookPose(anchor.presentation.matrix, anchor.group.matrix, frame.units);
+      } else if (bookPoseSource?.controller === controller && controller?.trackingStates?.[i]?.isTracking === true) {
+        const filter = bookPoseSource.filters[i];
+        tracked = !!filter?.visibleAt(now);
+        if (tracked) anchor.presentation.matrix.copy(filter.matrix);
+      }
+    }
     anchor.presentation.visible = tracked;
     if (tracked) anchor.presentation.matrixWorldNeedsUpdate = true;
   }
@@ -925,15 +933,18 @@ function scorePageFocus(matrix, pageHeight, camera, aim) {
     minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x);
     minY = Math.min(minY, p.y); maxY = Math.max(maxY, p.y);
   }
+  let twiceArea = 0;
   for (let i = 0; i < 4; i++) {
     const a = focusCorners[i], b = focusCorners[(i + 1) % 4];
     const edge = a.x * b.y - a.y * b.x;
+    twiceArea += edge;
     neg ||= edge < -1e-7; pos ||= edge > 1e-7;
   }
   const coverX = Math.max(0, Math.min(1, maxX) - Math.max(-1, minX));
   const coverY = Math.max(0, Math.min(1, maxY) - Math.max(-1, minY));
   const area = (maxX - minX) * (maxY - minY);
-  if (!(area > 1e-5 && coverX * coverY >= area * .035)) return Infinity;
+  // Reject reversed, nearly edge-on, tiny or largely off-screen page poses.
+  if (!(twiceArea > .020 && coverX * coverY >= Math.max(.020, area * .12))) return Infinity;
   const visibility = Math.min(1, coverX * coverY / area);
   const onAim = !(neg && pos);
   // Near the optical center, not a sliver of the adjacent page at the edge.
@@ -1001,6 +1012,7 @@ function selectFocusedPage(now) {
     const aim = pageFocusAim[i] || (pageFocusAim[i] = { centered: false });
     aim.centered = false;
     pageFocusScores[i] = frame ? scorePageFocus(anchor.presentation.matrix, frame.pageHeight, camera, aim) : Infinity;
+    if (!Number.isFinite(pageFocusScores[i])) anchor.presentation.visible = false;
   }
   const action = pageFocusChoice.step(pageFocusScores, activeTarget, now, CONFIG.targetMap, pageFocusAim);
   if (action.found >= 0) void onFound(action.found);
@@ -1468,9 +1480,10 @@ async function startAR() {
       });
 
       renderer.setAnimationLoop(() => {
-        updateAnchorPoses();
+        const now = performance.now();
+        updateAnchorPoses(now);
         if (graphicsInterrupted) return;
-        selectFocusedPage(performance.now());
+        selectFocusedPage(now);
 
         const item = cache.get(shownPage);
         if (item?.wrapper.visible && narrationPage === shownPage && captionPage === shownPage) {
