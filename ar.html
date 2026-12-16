@@ -764,7 +764,7 @@ function showItem(pageNo) {
 }
 
 // Recognition
-let hideTimer = 0, wasHidden = true, scanRevision = 0;
+let hideTimer = 0, scanRevision = 0;
 // Keep narration across a short interruption, never a stale model pose.
 const LOST_GRACE_MS = 1700;
 const anchors = [];
@@ -835,8 +835,10 @@ class BookPoseFilter {
       // Separate release and settle thresholds prevent repeated starts at rest.
       const offset = this.position.distanceTo(this.meanPosition) / units;
       const angle = this.rotation.angleTo(this.meanRotation);
-      this.moving = offset > (this.moving ? 0.003 : 0.010);
-      this.turning = angle > (this.turning ? 0.006 : 0.022);
+      // Hold the displayed pose through small page flutter. Once unlocked,
+      // follow through until close to the new resting pose.
+      this.moving = offset > (this.moving ? 0.006 : 0.032);
+      this.turning = angle > (this.turning ? 0.014 : 0.085);
       if (this.moving) {
         this.position.lerp(this.meanPosition, 1 - Math.exp(-(15 + 85 * moveGain) * dt));
       }
@@ -1072,7 +1074,6 @@ async function onFound(ai) {
     const previous = cache.get(shownPage);
     if (previous) previous.wrapper.visible = false;
     audio.pause();
-    wasHidden = true;
   }
   activePage = pageNo;
   prioritiseModel(pageNo);
@@ -1107,10 +1108,8 @@ async function onFound(ai) {
   setModelLoading(false);
 
   anchors[ai].presentation.add(item.wrapper);
-  const restartScene = pageNo !== shownPage || wasHidden;
-  if (restartScene) resetView(item);
+  if (pageNo !== shownPage) resetView(item);
   shownPage = pageNo;
-  wasHidden = false;
   applyPivot(item);
   showItem(pageNo);
   trimCache(pageNo);
@@ -1151,7 +1150,6 @@ function onLost(ai) {
     setModelLoading(false);
     cache.forEach(it => { it.wrapper.visible = false; });
     audio.pause();
-    wasHidden = true;
     setScanHint(true);
     setViewfinder(true);
     setStoryHUD(null);
@@ -1340,7 +1338,6 @@ function clearCameraScene() {
   narrationPage = null;
   prioritiseModel(null);
   failPage = 0;
-  wasHidden = true;
   wantPlay = false;
   audio.pause();
   showBadge(null);
@@ -1617,7 +1614,8 @@ const BOOK_ZOOM_MAX = 1.8;
 const BOOK_ZOOM_STEP = 1.15;
 function visibleBookItem() {
   const item = currentPivot();
-  return arReady && shownPage === activePage && item?.wrapper.visible && item.wrapper.parent?.visible ? item : null;
+  // A missed tracking frame hides the parent briefly during a drag.
+  return arReady && shownPage === activePage && item?.wrapper.visible ? item : null;
 }
 function setBookZoom(item, value) {
   if (!item || !Number.isFinite(value)) return;
@@ -1632,10 +1630,8 @@ function setBookZoom(item, value) {
 function bindBookGestures(stage, getVisibleItem) {
   let drag = null, pinch = null, blocked = false;
   const span = (a, b) => Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
-  const update = event => {
-    const touches = Array.from(event.touches, touch => touch).filter(touch => stage.contains(touch.target));
+  const update = (touches, starting) => {
     if (!touches.length) { drag = pinch = null; blocked = false; return; }
-    if (event.cancelable) event.preventDefault();
     if (blocked) return;
     const item = getVisibleItem();
     if (!item || touches.length > 2 || (drag && drag.item !== item) || (pinch && pinch.item !== item)) {
@@ -1648,7 +1644,7 @@ function bindBookGestures(stage, getVisibleItem) {
       if (pinch) { pinch = null; blocked = true; return; }
       const finger = touches[0];
       if (!drag) {
-        if (event.type === 'touchstart') {
+        if (starting) {
           drag = { item, id: finger.identifier, x: finger.clientX, yaw: item.userYaw ?? 0 };
         }
         return;
@@ -1656,7 +1652,7 @@ function bindBookGestures(stage, getVisibleItem) {
       if (finger.identifier !== drag.id) { drag = null; blocked = true; return; }
       const dx = finger.clientX - drag.x;
       const turn = 2 * Math.PI;
-      item.userYaw = (drag.yaw + dx * turn / Math.max(1, stage.clientWidth * 0.8)) % turn;
+      item.userYaw = (drag.yaw + dx * turn / Math.max(1, Math.min(320, stage.clientWidth * 0.65))) % turn;
       applyPivot(item);
       return;
     }
@@ -1671,8 +1667,31 @@ function bindBookGestures(stage, getVisibleItem) {
     if (!pinch.ids.includes(a.identifier) || !pinch.ids.includes(b.identifier)) { pinch = null; blocked = true; return; }
     setBookZoom(item, pinch.zoom * distance / pinch.distance);
   };
-  for (const type of ['touchstart','touchmove','touchend','touchcancel']) {
-    stage.addEventListener(type, type === 'touchcancel' ? event => { drag = pinch = null; blocked = event.touches.length > 0; } : update, { passive: false });
+  if (window.PointerEvent) {
+    const fingers = new Map();
+    const track = event => {
+      const { pointerId: identifier, clientX, clientY, type } = event;
+      if (type === 'pointerdown') {
+        if (event.button !== 0) return;
+        stage.setPointerCapture(identifier);
+      } else if (!fingers.has(identifier)) return;
+      if (type === 'pointerdown' || type === 'pointermove') {
+        fingers.set(identifier, { identifier, clientX, clientY });
+      } else {
+        fingers.delete(identifier);
+      }
+      update([...fingers.values()], type === 'pointerdown');
+    };
+    for (const type of ['pointerdown','pointermove','pointerup','pointercancel','lostpointercapture']) {
+      stage.addEventListener(type, track, true);
+    }
+  } else {
+    for (const type of ['touchstart','touchmove','touchend','touchcancel']) {
+      stage.addEventListener(type, event => {
+        if (event.cancelable) event.preventDefault();
+        update(Array.from(event.touches).filter(t => stage.contains(t.target)), type === 'touchstart');
+      }, { passive: false, capture: true });
+    }
   }
   for (const type of ['gesturestart','gesturechange','gestureend']) {
     stage.addEventListener(type, event => event.preventDefault(), { passive: false });
