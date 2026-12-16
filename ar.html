@@ -736,6 +736,9 @@ let hideTimer = 0, wasHidden = true, scanRevision = 0;
 const LOST_GRACE_MS = 1700;
 const anchors = [];
 const PAGE_ONE_TARGET = CONFIG.targetMap.indexOf(1);
+// Keep the unpublished Page 7 animation test single-target. The regular
+// scanner can now track both sides of an open book without showing two models.
+const SINGLE_TARGET_PREVIEW = /(?:^|\/)ujian-halaman-7\.html$/.test(location.pathname);
 let pageOneSource = null;
 
 // Use a rigid transform and a motion-dependent gain: suppress small pose
@@ -812,6 +815,27 @@ function bindPageOnePoseSource() {
   };
 }
 
+const spreadControllers = new WeakSet();
+function bindBookSpreadDetection(controller = mindar?.controller) {
+  if (SINGLE_TARGET_PREVIEW || !controller || spreadControllers.has(controller) ||
+      typeof controller._detectAndMatch !== 'function' || !Array.isArray(controller.trackingStates)) return;
+  spreadControllers.add(controller);
+  const detect = controller._detectAndMatch;
+  const noMatch = { targetIndex: -1, modelViewTransform: null };
+  let nextSearch = -Infinity;
+  // Looking for a second page should not run the expensive feature detector
+  // on every tracked frame. Initial detection and recovery stay unrestricted.
+  controller._detectAndMatch = async function(input, targets) {
+    if (!this.trackingStates.some(state => state?.isTracking)) {
+      nextSearch = -Infinity;
+      return detect.call(this, input, targets);
+    }
+    if (performance.now() < nextSearch) return noMatch;
+    try { return await detect.call(this, input, targets); }
+    finally { nextSearch = performance.now() + 140; }
+  };
+}
+
 function updateAnchorPoses() {
   for (let i = 0; i < anchors.length; i++) {
     const anchor = anchors[i];
@@ -824,6 +848,81 @@ function updateAnchorPoses() {
     anchor.presentation.visible = tracked;
     if (tracked) anchor.presentation.matrixWorldNeedsUpdate = true;
   }
+}
+
+// Choose by where the camera points, not by which page MindAR found first.
+// Use the projected page (printed target), not the model's animated bounds.
+const focusCenter = new THREE.Vector3();
+const focusCorners = Array.from({ length: 4 }, () => new THREE.Vector3());
+function scorePageFocus(matrix, pageHeight, camera) {
+  focusCenter.set(0, 0, 0).applyMatrix4(matrix).project(camera);
+  if (!Number.isFinite(focusCenter.x + focusCenter.y + focusCenter.z) || Math.abs(focusCenter.z) > 1) return Infinity;
+  const h = pageHeight / 2;
+  focusCorners[0].set(-.5, -h, 0); focusCorners[1].set(.5, -h, 0);
+  focusCorners[2].set(.5, h, 0); focusCorners[3].set(-.5, h, 0);
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  let neg = false, pos = false;
+  for (const p of focusCorners) {
+    p.applyMatrix4(matrix).project(camera);
+    if (!Number.isFinite(p.x + p.y + p.z) || Math.abs(p.z) > 1) return Infinity;
+    minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x);
+    minY = Math.min(minY, p.y); maxY = Math.max(maxY, p.y);
+  }
+  for (let i = 0; i < 4; i++) {
+    const a = focusCorners[i], b = focusCorners[(i + 1) % 4];
+    const edge = a.x * b.y - a.y * b.x;
+    neg ||= edge < -1e-7; pos ||= edge > 1e-7;
+  }
+  const coverX = Math.max(0, Math.min(1, maxX) - Math.max(-1, minX));
+  const coverY = Math.max(0, Math.min(1, maxY) - Math.max(-1, minY));
+  const area = (maxX - minX) * (maxY - minY);
+  if (!(area > 1e-5 && coverX * coverY >= area * .035)) return Infinity;
+  const visibility = Math.min(1, coverX * coverY / area);
+  const onAim = !(neg && pos);
+  return Math.hypot(focusCenter.x * Math.max(camera.aspect, .55), focusCenter.y) +
+         .30 * (1 - visibility) - (onAim ? .13 : 0);
+}
+
+class PageFocusChoice {
+  constructor() { this.reset(); }
+  reset() { this.pending = -1; this.since = 0; this.missing = -1; }
+  step(scores, active, now) {
+    const valid = Number.isFinite(scores[active]);
+    let best = -1, score = Infinity;
+    for (let i = 0; i < scores.length; i++) {
+      if (scores[i] < score) { score = scores[i]; best = i; }
+    }
+    const lost = active >= 0 && !valid && this.missing !== active ? active : -1;
+    if (lost >= 0) this.missing = lost;
+    if (valid && this.missing === active) {
+      // Reacquired the same page during narration grace. Reuse its model.
+      this.reset(); return { found: active, lost: -1 };
+    }
+    if (best < 0 || best === active || (valid && scores[active] - score < .15)) {
+      this.pending = -1; return { found: -1, lost };
+    }
+    if (this.pending !== best) {
+      this.pending = best; this.since = now; return { found: -1, lost };
+    }
+    // A slightly longer hold when both pages are tracked avoids flipping
+    // audio/model when the phone hovers over the book's gutter.
+    if (now - this.since < (valid ? 240 : 120)) return { found: -1, lost };
+    this.reset(); return { found: best, lost: -1 };
+  }
+}
+const pageFocusChoice = new PageFocusChoice();
+const pageFocusScores = [];
+function selectFocusedPage(now) {
+  if (SINGLE_TARGET_PREVIEW || !arReady || document.hidden || !camera) return;
+  pageFocusScores.length = anchors.length;
+  for (let i = 0; i < anchors.length; i++) {
+    const anchor = anchors[i];
+    const frame = anchor.presentation.visible ? readTargetFrame(mindar?.postMatrixs?.[i]) : null;
+    pageFocusScores[i] = frame ? scorePageFocus(anchor.presentation.matrix, frame.pageHeight, camera) : Infinity;
+  }
+  const action = pageFocusChoice.step(pageFocusScores, CONFIG.targetMap.indexOf(activePage), now);
+  if (action.found >= 0) void onFound(action.found);
+  else if (action.lost >= 0) onLost(action.lost);
 }
 
 function currentPivot() { return cache.get(shownPage) || null; }
@@ -1099,6 +1198,7 @@ function startCameraWatch() {
 }
 
 function clearCameraScene() {
+  pageFocusChoice.reset();
   pageOneSource?.filter.reset();
   if (pageOneSource) pageOneSource.pending = null;
   clearTimeout(hideTimer);
@@ -1154,6 +1254,7 @@ async function restartCamera() {
     await mindar.start();
     if (timedOut) { try { mindar.stop(); } catch (_) {} clearCameraScene(); return; }
     bindPageOnePoseSource();
+    bindBookSpreadDetection();
     arReady = true;
     wakeCamera(cameraEl());
     refit();
@@ -1241,7 +1342,7 @@ async function startAR() {
       mindar = new MindARThree({
         container: document.querySelector("#ar-container"),
         imageTargetSrc: scanTarget,
-        maxTrack: 1,
+        maxTrack: SINGLE_TARGET_PREVIEW ? 1 : 2,
         uiLoading: "no", uiScanning: "no", uiError: "no"
       });
       mindar._startVideo = () => openScanCamera(mindar);
@@ -1265,13 +1366,16 @@ async function startAR() {
         anchor.presentation.visible = false;
         scene.add(anchor.presentation);
         anchors[i] = anchor;
-        anchor.onTargetFound = () => onFound(i);
-        anchor.onTargetLost = () => onLost(i);
+        // MindAR expects callbacks to be present to maintain its anchor state.
+        // The production scanner arbitrates those poses after tracking updates.
+        anchor.onTargetFound = () => { if (SINGLE_TARGET_PREVIEW) void onFound(i); };
+        anchor.onTargetLost = () => { if (SINGLE_TARGET_PREVIEW) onLost(i); };
       });
 
       renderer.setAnimationLoop(() => {
         updateAnchorPoses();
         if (graphicsInterrupted) return;
+        selectFocusedPage(performance.now());
 
         const item = cache.get(shownPage);
         if (item?.wrapper.visible && narrationPage === shownPage && captionPage === shownPage) {
@@ -1326,6 +1430,7 @@ async function startAR() {
     }
     if (graphicsInterrupted) { try { mindar.stop(); } catch (_) {} return; }
     bindPageOnePoseSource();
+    bindBookSpreadDetection();
     arReady = true;
     clearTimeout(watchdog);
     setBoot(T.bootCamera, 1);
