@@ -324,7 +324,7 @@ function applyStrings() {
   $("modelLabel").textContent = T.loading;
   setButtonLabel("zoomInBtn", lang === 'en' ? 'Enlarge model' : 'Besarkan model');
   setButtonLabel("zoomOutBtn", lang === 'en' ? 'Shrink model' : 'Kecilkan model');
-  const pinchTip = lang === 'en' ? 'Drag left or right with one finger or twist two fingers to rotate 360°. Pinch to zoom.' : 'Seret satu jari ke kiri atau kanan atau putar dua jari untuk memusingkan model 360°. Cubit atau renggangkan dua jari untuk zum.';
+  const pinchTip = lang === 'en' ? 'Drag one finger up, down, left or right to rotate 360°. Twist two fingers to turn or pinch to zoom.' : 'Seret satu jari ke atas, bawah, kiri atau kanan untuk memusingkan model 360°. Putar dua jari untuk memusingkan model atau cubit dan renggangkan untuk zum.';
   $("tips").innerHTML = [...T.tips, ...(SINGLE_TARGET_PREVIEW ? [] : [pinchTip])].map(x => `<li>${x}</li>`).join("");
   $("homeBtn").href = "index.html?lang=" + lang;
 
@@ -541,10 +541,11 @@ function applyPivot(item) {
   if (!item) return;
   // MindAR's image is in XY, with +Z pointing out of the page.
   // The story models are Y-up; stand their bases parallel to the page.
-  // Use the nearest aligned orientation so each story retains its facing.
-  // Apply these starting angles in book coordinates, before the live anchor transform.
+  // Tilt around the page's horizontal axis after applying the model's yaw.
+  // The original page orientation is restored when both user angles are zero.
   const homeAz = defaultBookAngle(item.pageNo);
-  item.wrapper.rotation.set(Math.PI / 2, homeAz * Math.PI / 180 + (item.userYaw ?? 0), 0);
+  item.wrapper.rotation.set(Math.PI / 2 + (item.userPitch ?? 0),
+    homeAz * Math.PI / 180 + (item.userYaw ?? 0), 0, 'XYZ');
 }
 
 let gltfLoader = null;
@@ -1088,6 +1089,7 @@ function currentPivot() { return cache.get(shownPage) || null; }
 function resetView(item) {
   if (!item) return;
   item.userYaw = 0;
+  item.userPitch = 0;
   applyPivot(item);
   setBookZoom(item, 1);
 }
@@ -1688,14 +1690,21 @@ function bindBookGestures(stage, getVisibleItem) {
       const finger = touches[0];
       if (!drag) {
         if (starting) {
-          drag = { item, id: finger.identifier, x: finger.clientX, yaw: item.userYaw ?? 0 };
+          drag = {
+            item, id: finger.identifier, x: finger.clientX, y: finger.clientY,
+            yaw: item.userYaw ?? 0, pitch: item.userPitch ?? 0,
+            width: Math.max(1, Math.min(320, stage.clientWidth * 0.65)),
+            height: Math.max(1, Math.min(320, stage.clientHeight * 0.65))
+          };
         }
         return;
       }
       if (finger.identifier !== drag.id) { drag = null; blocked = true; return; }
       const dx = finger.clientX - drag.x;
+      const dy = finger.clientY - drag.y;
       const turn = 2 * Math.PI;
-      item.userYaw = (drag.yaw + dx * turn / Math.max(1, Math.min(320, stage.clientWidth * 0.65))) % turn;
+      item.userYaw = (drag.yaw + dx * turn / drag.width) % turn;
+      item.userPitch = (drag.pitch + dy * turn / drag.height) % turn;
       applyPivot(item);
       return;
     }
