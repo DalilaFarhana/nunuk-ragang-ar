@@ -787,6 +787,8 @@ class BookPoseFilter {
     this.uniform = new THREE.Vector3();
     this.lastPosition = new THREE.Vector3();
     this.lastRotation = new THREE.Quaternion();
+    this.midPosition = new THREE.Vector3();
+    this.midRotation = new THREE.Quaternion();
     this.rigid = new THREE.Matrix4();
     this.matrix = new THREE.Matrix4();
     this.reset();
@@ -813,12 +815,23 @@ class BookPoseFilter {
       this.position.copy(this.nextPosition);
       this.rotation.copy(this.nextRotation);
     } else {
-      const positionError = this.position.distanceTo(this.nextPosition) / units;
-      const angleError = this.rotation.angleTo(this.nextRotation);
-      const motion = THREE.MathUtils.smoothstep(Math.max(positionError, 0.55 * angleError), 0.010, 0.055);
-      const alpha = 1 - Math.exp(-THREE.MathUtils.lerp(5, 100, motion) * dt);
-      if (positionError > 0.0035) this.position.lerp(this.nextPosition, alpha);
-      if (angleError > 0.008) this.rotation.slerp(this.nextRotation, alpha).normalize();
+      // Estimate motion from two samples so alternating jitter cancels out.
+      // Follow the latest sample directly during sustained movement.
+      this.midPosition.lerpVectors(this.lastPosition, this.nextPosition, 0.5);
+      this.midRotation.copy(this.lastRotation).slerp(this.nextRotation, 0.5);
+      const shift = this.position.distanceTo(this.midPosition) / units;
+      const turn = this.rotation.angleTo(this.midRotation);
+      const moveGain = THREE.MathUtils.smoothstep(shift, 0.008, 0.045);
+      const turnGain = THREE.MathUtils.smoothstep(turn, 0.016, 0.085);
+      if (shift > 0.0035) {
+        const alpha = 1 - Math.exp(-THREE.MathUtils.lerp(4, 100, moveGain) * dt);
+        this.position.lerp(this.midPosition.lerp(this.nextPosition, moveGain), alpha);
+      }
+      if (turn > 0.008) {
+        const alpha = 1 - Math.exp(-THREE.MathUtils.lerp(4, 100, turnGain) * dt);
+        this.midRotation.slerp(this.nextRotation, turnGain);
+        this.rotation.slerp(this.midRotation, alpha).normalize();
+      }
     }
     this.lastPosition.copy(this.nextPosition);
     this.lastRotation.copy(this.nextRotation);
