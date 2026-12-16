@@ -309,12 +309,13 @@ function applyStrings() {
   $("errView3d").href = "viewer.html?lang=" + lang;
   $("retryBtn").textContent = T.retry;
   setButtonLabel("replayBtn", T.replay);
-  setButtonLabel("resetBtn", T.reset);
+  setButtonLabel("resetBtn", SINGLE_TARGET_PREVIEW ? T.reset : (lang === 'en' ? 'Reset model size' : 'Kembalikan saiz model'));
   setButtonLabel("homeBtn", ({ en: "Back", bm: "Kembali", dsn: "Nakatalib" })[lang]);
   setButtonLabel("muteBtn", ({ en: "Mute narration", bm: "Senyapkan narasi", dsn: "Ponompodo do suara" })[lang]);
   $("controls").setAttribute("aria-label", ({ en: "AR controls", bm: "Kawalan AR", dsn: "Kawalan AR" })[lang]);
   $("modelLabel").textContent = T.loading;
-  $("tips").innerHTML = T.tips.map(x => `<li>${x}</li>`).join("");
+  const pinchTip = lang === 'en' ? 'Pinch with two fingers to zoom the model.' : 'Cubit dua jari untuk zum model.';
+  $("tips").innerHTML = [...T.tips, ...(SINGLE_TARGET_PREVIEW ? [] : [pinchTip])].map(x => `<li>${x}</li>`).join("");
   $("homeBtn").href = "index.html?lang=" + lang;
 
   const chips = $("langChips");
@@ -471,6 +472,7 @@ let scanDecodeTail = Promise.resolve();
 // All 12 targets are full pages. MindAR centers each target and uses one
 // image width as one scene unit. Read each fixed frame after the targets load.
 const BOOK_SAFE_FILL = 0.98;
+const BOOK_STANDARD_WIDTH = 0.88;
 const BOOK_SURFACE_GAP = 0.002;
 function readTargetFrame(postMatrix) {
   // The bundled MindAR composes T(w/2,h/2,0) * S(w,w,w).
@@ -504,6 +506,23 @@ function copyRigidBookPose(out, tracked, units) {
 // Angles are measured from the low-lying terrain edges of the shipped GLBs.
 const BOOK_BASE_ANGLES = [-180, 0, -137, -37.25, 0, 22.5, 0, 0, 28.4, 0, 0, -90];
 const defaultBookAngle = pageNo => BOOK_BASE_ANGLES[pageNo - 1] ?? 0;
+// Static ground geometry measured from each shipped GLB, in book axes.
+// [width, depth, center X, center Y, bottom height]. Do not use the
+// changing bounds of branches, clouds or animated characters for sizing.
+const BOOK_FOOTPRINTS = [
+  [46.471259,47.185514,1.337339,0.269271,-0.401150],
+  [8.020000,8.020000,0,0,-2.560000],
+  [110.994964,88.994972,0,0,0.220000],
+  [1.691091,1.880276,-0.056207,-0.027409,0],
+  [5.816893,5.816893,0.255498,-0.120008,0.206760],
+  [16.873713,16.905507,0.017175,-0.012407,-1.611877],
+  [1.667556,1.902469,-0.003896,0.000069,-0.280401],
+  [4.280000,4.280000,-0.058933,0.313440,-0.097452],
+  [10.103586,9.998404,0.148868,-0.107675,-0.000049],
+  [13.747715,13.747715,0.399291,-0.175562,-2.636201],
+  [6.800000,6.800000,0,0,-0.500000],
+  [6.895020,8.982428,0.065956,-0.006589,-0.000014]
+];
 
 // The model is strictly aligned with the book page: its orientation is entirely determined by the target pose calculated by MindAR.
 // The model follows the tilt of the phone or book accordingly (without applying additional gyroscope-based tilt).
@@ -516,7 +535,6 @@ function applyPivot(item) {
   // Apply these starting angles in book coordinates, before the live anchor transform.
   const homeAz = defaultBookAngle(item.pageNo);
   item.wrapper.rotation.set(Math.PI / 2, homeAz * Math.PI / 180, 0);
-  item.wrapper.scale.setScalar(1);
 }
 
 let gltfLoader = null;
@@ -553,24 +571,31 @@ function getLoader() {
   return gltfLoader;
 }
 
-// Measure the actual model's top-down footprint in book axes at load time.
-// Fit it once using a separate group; animated nodes keep their authored TRS.
+// Calibrate the mounted ground width, independent of animation. A separate
+// uniform user scale then zooms around the center of the paper contact plane.
 function makeBookMount(model, page, pageHeight) {
   const wrapper = new THREE.Group();
   const mount = new THREE.Group();
   wrapper.add(mount);
   mount.add(model);
   applyPivot({ wrapper, pageNo: page.page });
-  const box = getStoryBounds(THREE, model);
-  if (box.isEmpty()) throw new Error("EMPTY_STORY_MODEL");
-  const size = box.getSize(new THREE.Vector3());
-  const center = box.getCenter(new THREE.Vector3());
-  const scale = BOOK_SAFE_FILL * Math.min(1 / size.x, pageHeight / size.y);
+  const footprint = SINGLE_TARGET_PREVIEW ? null : BOOK_FOOTPRINTS[page.page - 1];
+  let scale, offset;
+  if (footprint) {
+    const [width, depth, x, y, bottom] = footprint;
+    scale = Math.min(BOOK_STANDARD_WIDTH / width, BOOK_SAFE_FILL * pageHeight / depth);
+    offset = new THREE.Vector3(-x, -y, -bottom);
+  } else {
+    const box = getStoryBounds(THREE, model);
+    if (box.isEmpty()) throw new Error("EMPTY_STORY_MODEL");
+    const size = box.getSize(new THREE.Vector3());
+    const center = box.getCenter(new THREE.Vector3());
+    scale = BOOK_SAFE_FILL * Math.min(1 / size.x, pageHeight / size.y);
+    offset = new THREE.Vector3(-center.x, -center.y, -box.min.z);
+  }
   if (!(Number.isFinite(scale) && scale > 0)) throw new Error("INVALID_STORY_FOOTPRINT");
   mount.scale.setScalar(scale);
-  // The paper is XY; center the footprint and place its underside on the page.
-  mount.position.set(-center.x * scale, -center.y * scale, -box.min.z * scale)
-    .applyQuaternion(wrapper.quaternion.clone().invert());
+  mount.position.copy(offset).multiplyScalar(scale).applyQuaternion(wrapper.quaternion.clone().invert());
   wrapper.position.z = BOOK_SURFACE_GAP;
   return wrapper;
 }
@@ -974,7 +999,9 @@ function selectFocusedPage(now) {
 
 function currentPivot() { return cache.get(shownPage) || null; }
 function resetView(item) {
+  if (!item) return;
   applyPivot(item);
+  item.wrapper.scale.setScalar(1);
 }
 
 async function onFound(ai) {
@@ -1537,7 +1564,42 @@ async function startAR() {
   }
 }
 
-// Touch gestures do not rotate or resize the Scan Buku model off the paper.
+// Touch events work in Safari as well as Pointer Events-enabled browsers.
+// Only the wrapper scale changes: leave the camera and marker pose alone.
+function bindBookPinch(stage, getVisibleItem) {
+  let pinch = null, blocked = false;
+  const span = (a, b) => Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+  const update = event => {
+    const touches = Array.from(event.touches, touch => touch).filter(touch => stage.contains(touch.target));
+    if (touches.length < 2) { pinch = null; blocked = false; return; }
+    if (event.cancelable) event.preventDefault();
+    if (touches.length !== 2) { pinch = null; blocked = true; return; }
+    if (blocked) return;
+    const item = getVisibleItem();
+    if (pinch && item !== pinch.item) { pinch = null; blocked = true; return; }
+    if (!item) { blocked = true; return; }
+    const [a, b] = [touches[0], touches[1]];
+    const distance = span(a, b);
+    if (!pinch) {
+      if (distance < 12) return;
+      pinch = { item, distance, zoom: item.wrapper.scale.x, ids: [a.identifier, b.identifier] };
+      return;
+    }
+    if (!pinch.ids.includes(a.identifier) || !pinch.ids.includes(b.identifier)) { pinch = null; blocked = true; return; }
+    item.wrapper.scale.setScalar(THREE.MathUtils.clamp(pinch.zoom * distance / pinch.distance, 0.65, 1.8));
+  };
+  for (const type of ['touchstart','touchmove','touchend','touchcancel']) {
+    stage.addEventListener(type, type === 'touchcancel' ? event => { pinch = null; blocked = event.touches.length >= 2; } : update, { passive: false });
+  }
+  for (const type of ['gesturestart','gesturechange','gestureend']) {
+    stage.addEventListener(type, event => event.preventDefault(), { passive: false });
+  }
+}
+if (!SINGLE_TARGET_PREVIEW) bindBookPinch($("ar-container"), () => {
+  const item = currentPivot();
+  return arReady && shownPage === activePage && item?.wrapper.visible && item.wrapper.parent?.visible ? item : null;
+});
+
 // Control Bar
 ["play", "pause", "ended"].forEach(ev => audio.addEventListener(ev, updatePlayUI));
 audio.addEventListener("ended", () => { if (narrationPage != null) wantPlay = false; });
