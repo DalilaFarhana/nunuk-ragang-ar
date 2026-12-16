@@ -831,12 +831,13 @@ function bindBookSpreadDetection(controller = mindar?.controller) {
     this.trackingStates.forEach((state, index) => {
       if (state?.isTracking) foundPages.add(CONFIG.targetMap[index]);
     });
+    const order = pageFocusChoice.holdsPage12 ? preferPrintedPage12(targets) : targets;
     if (!foundPages.size) {
       nextSearch = -Infinity;
-      return detect.call(this, input, targets);
+      return detect.call(this, input, order);
     }
     // The two Page 12 variants must not consume both tracking slots.
-    const candidates = targets.filter(index => !foundPages.has(CONFIG.targetMap[index]));
+    const candidates = order.filter(index => !foundPages.has(CONFIG.targetMap[index]));
     if (!candidates.length || performance.now() < nextSearch) return noMatch;
     try { return await detect.call(this, input, candidates); }
     finally { nextSearch = performance.now() + 140; }
@@ -861,7 +862,8 @@ function updateAnchorPoses() {
 // Use the projected page (printed target), not the model's animated bounds.
 const focusCenter = new THREE.Vector3();
 const focusCorners = Array.from({ length: 4 }, () => new THREE.Vector3());
-function scorePageFocus(matrix, pageHeight, camera) {
+function scorePageFocus(matrix, pageHeight, camera, aim) {
+  if (aim) aim.centered = false;
   focusCenter.set(0, 0, 0).applyMatrix4(matrix).project(camera);
   if (!Number.isFinite(focusCenter.x + focusCenter.y + focusCenter.z) || Math.abs(focusCenter.z) > 1) return Infinity;
   const h = pageHeight / 2;
@@ -886,24 +888,44 @@ function scorePageFocus(matrix, pageHeight, camera) {
   if (!(area > 1e-5 && coverX * coverY >= area * .035)) return Infinity;
   const visibility = Math.min(1, coverX * coverY / area);
   const onAim = !(neg && pos);
+  // Near the optical center, not a sliver of the adjacent page at the edge.
+  if (aim) aim.centered = onAim && Math.abs(focusCenter.x) <= .32 && Math.abs(focusCenter.y) <= .46;
   return Math.hypot(focusCenter.x * Math.max(camera.aspect, .55), focusCenter.y) +
          .30 * (1 - visibility) - (onAim ? .13 : 0);
 }
 
+function preferPrintedPage12(targets, pages = CONFIG.targetMap) {
+  const original = pages.indexOf(12), printed = pages.lastIndexOf(12);
+  if (original < 0 || !targets.some(i => pages[i] === 12)) return targets;
+  // The photographed print marker is the first attempt; the digital
+  // reference stays available, followed by all other candidates.
+  const first = [...new Set([printed, original])].filter(i => targets.includes(i));
+  return [...first, ...targets.filter(i => pages[i] !== 12)];
+}
+
 class PageFocusChoice {
   constructor() { this.reset(); }
-  reset() { this.pending = -1; this.since = 0; this.missing = -1; }
-  step(scores, active, now) {
+  clearCandidate() { this.pending = -1; this.since = 0; this.missing = -1; }
+  reset() { this.clearCandidate(); this.holdsPage12 = false; }
+  step(scores, active, now, pages, aim) {
     const valid = Number.isFinite(scores[active]);
-    let best = -1, score = Infinity;
+    if (active >= 0) this.holdsPage12 = pages[active] === 12;
+    let best = -1, score = Infinity, best12 = -1;
     for (let i = 0; i < scores.length; i++) {
       if (scores[i] < score) { score = scores[i]; best = i; }
+      if (pages[i] === 12 && Number.isFinite(scores[i]) && (best12 < 0 || scores[i] < scores[best12])) best12 = i;
     }
     const lost = active >= 0 && !valid && this.missing !== active ? active : -1;
     if (lost >= 0) this.missing = lost;
     if (valid && this.missing === active) {
-      // Reacquired the same page during narration grace. Reuse its model.
-      this.reset(); return { found: active, lost: -1 };
+      this.clearCandidate(); return { found: active, lost: -1 };
+    }
+    if (this.holdsPage12 && !valid && best12 >= 0 && (!aim[best]?.centered || scores[best12] <= .48)) {
+      best = best12; score = scores[best12];
+    }
+    const leaving12 = this.holdsPage12 && best >= 0 && pages[best] !== 12;
+    if (leaving12 && (!aim[best]?.centered || (valid && scores[active] - score < .25))) {
+      this.pending = -1; return { found: -1, lost };
     }
     if (best < 0 || best === active || (valid && scores[active] - score < .15)) {
       this.pending = -1; return { found: -1, lost };
@@ -911,23 +933,28 @@ class PageFocusChoice {
     if (this.pending !== best) {
       this.pending = best; this.since = now; return { found: -1, lost };
     }
-    // A slightly longer hold when both pages are tracked avoids flipping
-    // audio/model when the phone hovers over the book's gutter.
-    if (now - this.since < (valid ? 240 : 120)) return { found: -1, lost };
-    this.reset(); return { found: best, lost: -1 };
+    // Losing the printed marker for a moment must not switch to Page 11.
+    // Keep the user's page even after the on-screen model is hidden, until
+    // the next centered page has been deliberately held in view.
+    const wait = leaving12 ? 700 : (valid ? 240 : 120);
+    if (now - this.since < wait) return { found: -1, lost };
+    this.clearCandidate(); this.holdsPage12 = pages[best] === 12;
+    return { found: best, lost: -1 };
   }
 }
 const pageFocusChoice = new PageFocusChoice();
-const pageFocusScores = [];
+const pageFocusScores = [], pageFocusAim = [];
 function selectFocusedPage(now) {
   if (SINGLE_TARGET_PREVIEW || !arReady || document.hidden || !camera) return;
   pageFocusScores.length = anchors.length;
   for (let i = 0; i < anchors.length; i++) {
     const anchor = anchors[i];
     const frame = anchor.presentation.visible ? readTargetFrame(mindar?.postMatrixs?.[i]) : null;
-    pageFocusScores[i] = frame ? scorePageFocus(anchor.presentation.matrix, frame.pageHeight, camera) : Infinity;
+    const aim = pageFocusAim[i] || (pageFocusAim[i] = { centered: false });
+    aim.centered = false;
+    pageFocusScores[i] = frame ? scorePageFocus(anchor.presentation.matrix, frame.pageHeight, camera, aim) : Infinity;
   }
-  const action = pageFocusChoice.step(pageFocusScores, activeTarget, now);
+  const action = pageFocusChoice.step(pageFocusScores, activeTarget, now, CONFIG.targetMap, pageFocusAim);
   if (action.found >= 0) void onFound(action.found);
   else if (action.lost >= 0) onLost(action.lost);
 }
