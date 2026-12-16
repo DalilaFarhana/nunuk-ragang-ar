@@ -735,13 +735,92 @@ let hideTimer = 0, wasHidden = true, scanRevision = 0;
 // Keep narration across a short interruption, never a stale model pose.
 const LOST_GRACE_MS = 1700;
 const anchors = [];
+const PAGE_ONE_TARGET = CONFIG.targetMap.indexOf(1);
+let pageOneSource = null;
+
+// Use a rigid transform and a motion-dependent gain: suppress small pose
+// noise while steady, but follow a deliberate pan/tilt without the bundled
+// five-sample matrix filter's visible trail. Never interpolate model scale.
+class PageOnePoseFilter {
+  constructor() {
+    this.position = new THREE.Vector3();
+    this.rotation = new THREE.Quaternion();
+    this.nextPosition = new THREE.Vector3();
+    this.nextRotation = new THREE.Quaternion();
+    this.uniform = new THREE.Vector3();
+    this.rigid = new THREE.Matrix4();
+    this.matrix = new THREE.Matrix4();
+    this.reset();
+  }
+  reset() { this.ready = false; this.time = 0; this.units = 0; }
+  sample(rawAnchor, units, now) {
+    if (!Number.isFinite(now) || !(units > 0) || !copyRigidBookPose(this.rigid, rawAnchor, units)) {
+      this.reset(); return false;
+    }
+    this.rigid.decompose(this.nextPosition, this.nextRotation, this.uniform);
+    this.nextRotation.normalize();
+    const elapsed = (now - this.time) / 1000;
+    if (!this.ready || units !== this.units || elapsed > 0.35 || elapsed <= 0) {
+      this.position.copy(this.nextPosition);
+      this.rotation.copy(this.nextRotation);
+    } else {
+      const dt = THREE.MathUtils.clamp(elapsed, 1 / 120, 0.10);
+      const error = Math.max(this.position.distanceTo(this.nextPosition) / units,
+                             0.55 * this.rotation.angleTo(this.nextRotation));
+      const motion = THREE.MathUtils.smoothstep(error, 0.012, 0.066);
+      const alpha = 1 - Math.exp(-THREE.MathUtils.lerp(7, 62, motion) * dt);
+      this.position.lerp(this.nextPosition, alpha);
+      this.rotation.slerp(this.nextRotation, alpha).normalize();
+    }
+    this.matrix.compose(this.position, this.rotation, this.uniform.setScalar(units));
+    this.units = units;
+    this.time = now;
+    this.ready = true;
+    return true;
+  }
+}
+
+function bindPageOnePoseSource() {
+  const scanner = mindar;
+  const controller = scanner?.controller;
+  const rawPose = controller?._glModelViewMatrix;
+  const forward = controller?.onUpdate;
+  if (pageOneSource?.controller === controller && controller) return;
+  pageOneSource = null;
+  if (PAGE_ONE_TARGET < 0 || typeof rawPose !== 'function' || typeof forward !== 'function') return;
+  const source = { controller, filter: new PageOnePoseFilter(), raw: new THREE.Matrix4(), pending: null };
+  pageOneSource = source;
+  // Tap only the unfiltered pose of Page 1, immediately before the tracker
+  // reports the corresponding frame. The existing filter is left untouched
+  // for all other targets, and remains the fallback if the tap is unavailable.
+  controller._glModelViewMatrix = function(modelView, targetIndex) {
+    const result = rawPose.call(this, modelView, targetIndex);
+    if (targetIndex === PAGE_ONE_TARGET) source.pending = result;
+    return result;
+  };
+  controller.onUpdate = function(event) {
+    if (event?.type === 'updateMatrix' && event.targetIndex === PAGE_ONE_TARGET) {
+      const post = scanner.postMatrixs?.[PAGE_ONE_TARGET];
+      const frame = readTargetFrame(post);
+      if (event.worldMatrix && source.pending && frame) {
+        source.raw.fromArray(source.pending).multiply(post);
+        source.filter.sample(source.raw, frame.units, performance.now());
+      } else source.filter.reset();
+      source.pending = null;
+    }
+    return forward.call(this, event);
+  };
+}
 
 function updateAnchorPoses() {
   for (let i = 0; i < anchors.length; i++) {
     const anchor = anchors[i];
     if (!anchor.group.visible) { anchor.presentation.visible = false; continue; }
     const frame = readTargetFrame(mindar?.postMatrixs?.[i]);
-    const tracked = !!frame && copyRigidBookPose(anchor.presentation.matrix, anchor.group.matrix, frame.units);
+    const filtered = i === PAGE_ONE_TARGET && !!pageOneSource &&
+        pageOneSource.controller === mindar?.controller && pageOneSource.filter.ready;
+    if (filtered) anchor.presentation.matrix.copy(pageOneSource.filter.matrix);
+    const tracked = filtered || (!!frame && copyRigidBookPose(anchor.presentation.matrix, anchor.group.matrix, frame.units));
     anchor.presentation.visible = tracked;
     if (tracked) anchor.presentation.matrixWorldNeedsUpdate = true;
   }
@@ -1020,6 +1099,8 @@ function startCameraWatch() {
 }
 
 function clearCameraScene() {
+  pageOneSource?.filter.reset();
+  if (pageOneSource) pageOneSource.pending = null;
   clearTimeout(hideTimer);
   ++scanRevision;
   activePage = null;
@@ -1072,6 +1153,7 @@ async function restartCamera() {
     await new Promise(r => setTimeout(r, 400));
     await mindar.start();
     if (timedOut) { try { mindar.stop(); } catch (_) {} clearCameraScene(); return; }
+    bindPageOnePoseSource();
     arReady = true;
     wakeCamera(cameraEl());
     refit();
@@ -1243,6 +1325,7 @@ async function startAR() {
       mindar.targetBuffer = null;
     }
     if (graphicsInterrupted) { try { mindar.stop(); } catch (_) {} return; }
+    bindPageOnePoseSource();
     arReady = true;
     clearTimeout(watchdog);
     setBoot(T.bootCamera, 1);
