@@ -502,7 +502,7 @@ function copyRigidBookPose(out, tracked, units) {
 }
 // Align the actual rectangular bases to the sheet, not the scene bounds.
 // Angles are measured from the low-lying terrain edges of the shipped GLBs.
-const BOOK_BASE_ANGLES = [-180, 0, -180, -34.0, 0, 22.5, -1.8, 0, 28.4, 0, 0, -90];
+const BOOK_BASE_ANGLES = [-180, 0, -137, -37.25, 0, 22.5, 0, 0, 28.4, 0, 0, -90];
 const defaultBookAngle = pageNo => BOOK_BASE_ANGLES[pageNo - 1] ?? 0;
 
 // The model is strictly aligned with the book page: its orientation is entirely determined by the target pose calculated by MindAR.
@@ -512,7 +512,7 @@ function applyPivot(item) {
   if (!item) return;
   // MindAR's image is in XY, with +Z pointing out of the page.
   // The story models are Y-up; stand their bases parallel to the page.
-  // Turn the animal side forward on Page 1 and the character side on Page 3.
+  // Use the nearest aligned orientation so each story retains its facing.
   // Apply these starting angles in book coordinates, before the live anchor transform.
   const homeAz = defaultBookAngle(item.pageNo);
   item.wrapper.rotation.set(Math.PI / 2, homeAz * Math.PI / 180, 0);
@@ -733,30 +733,31 @@ let hideTimer = 0, wasHidden = true, scanRevision = 0;
 // Keep narration across a short interruption, never a stale model pose.
 const LOST_GRACE_MS = 1700;
 const anchors = [];
-const PAGE_ONE_TARGET = CONFIG.targetMap.indexOf(1);
 // Keep the unpublished Page 7 animation test single-target. The regular
 // scanner can now track both sides of an open book without showing two models.
 const SINGLE_TARGET_PREVIEW = /(?:^|\/)ujian-halaman-7\.html$/.test(location.pathname);
 // target-book-v2 keeps the twelve original markers in the same order and
 // appends a full-page capture of the printed edition of Page 12.
 if (!SINGLE_TARGET_PREVIEW) CONFIG.targetMap = [...CONFIG.targetMap, 12];
-let pageOneSource = null;
+let bookPoseSource = null;
 
 // Use a rigid transform and a motion-dependent gain: suppress small pose
 // noise while steady, but follow a deliberate pan/tilt without the bundled
 // five-sample matrix filter's visible trail. Never interpolate model scale.
-class PageOnePoseFilter {
+class BookPoseFilter {
   constructor() {
     this.position = new THREE.Vector3();
     this.rotation = new THREE.Quaternion();
     this.nextPosition = new THREE.Vector3();
     this.nextRotation = new THREE.Quaternion();
     this.uniform = new THREE.Vector3();
+    this.lastPosition = new THREE.Vector3();
+    this.lastRotation = new THREE.Quaternion();
     this.rigid = new THREE.Matrix4();
     this.matrix = new THREE.Matrix4();
     this.reset();
   }
-  reset() { this.ready = false; this.time = 0; this.units = 0; }
+  reset() { this.ready = false; this.time = 0; this.units = 0; this.skippedJump = false; }
   sample(rawAnchor, units, now) {
     if (!Number.isFinite(now) || !(units > 0) || !copyRigidBookPose(this.rigid, rawAnchor, units)) {
       this.reset(); return false;
@@ -767,15 +768,26 @@ class PageOnePoseFilter {
     if (!this.ready || units !== this.units || elapsed > 0.35 || elapsed <= 0) {
       this.position.copy(this.nextPosition);
       this.rotation.copy(this.nextRotation);
+      this.skippedJump = false;
     } else {
+      // Ignore one implausible single-frame estimate, not sustained movement.
+      const jump = Math.max(this.lastPosition.distanceTo(this.nextPosition) / units,
+                            0.55 * this.lastRotation.angleTo(this.nextRotation));
+      if (!this.skippedJump && jump > 0.30 + 2.0 * elapsed) {
+        this.skippedJump = true;
+        return true;
+      }
+      this.skippedJump = false;
       const dt = THREE.MathUtils.clamp(elapsed, 1 / 120, 0.10);
       const error = Math.max(this.position.distanceTo(this.nextPosition) / units,
                              0.55 * this.rotation.angleTo(this.nextRotation));
       const motion = THREE.MathUtils.smoothstep(error, 0.012, 0.066);
-      const alpha = 1 - Math.exp(-THREE.MathUtils.lerp(7, 62, motion) * dt);
+      const alpha = 1 - Math.exp(-THREE.MathUtils.lerp(5, 62, motion) * dt);
       this.position.lerp(this.nextPosition, alpha);
       this.rotation.slerp(this.nextRotation, alpha).normalize();
     }
+    this.lastPosition.copy(this.nextPosition);
+    this.lastRotation.copy(this.nextRotation);
     this.matrix.compose(this.position, this.rotation, this.uniform.setScalar(units));
     this.units = units;
     this.time = now;
@@ -784,33 +796,34 @@ class PageOnePoseFilter {
   }
 }
 
-function bindPageOnePoseSource() {
+function bindBookPoseSource() {
+  if (SINGLE_TARGET_PREVIEW) return;
   const scanner = mindar;
   const controller = scanner?.controller;
   const rawPose = controller?._glModelViewMatrix;
   const forward = controller?.onUpdate;
-  if (pageOneSource?.controller === controller && controller) return;
-  pageOneSource = null;
-  if (PAGE_ONE_TARGET < 0 || typeof rawPose !== 'function' || typeof forward !== 'function') return;
-  const source = { controller, filter: new PageOnePoseFilter(), raw: new THREE.Matrix4(), pending: null };
-  pageOneSource = source;
-  // Tap only the unfiltered pose of Page 1, immediately before the tracker
-  // reports the corresponding frame. The existing filter is left untouched
-  // for all other targets, and remains the fallback if the tap is unavailable.
+  if (bookPoseSource?.controller === controller && controller) return;
+  bookPoseSource = null;
+  if (typeof rawPose !== 'function' || typeof forward !== 'function') return;
+  const source = { controller, filters: [], raw: new THREE.Matrix4(), pending: [] };
+  bookPoseSource = source;
+  // Keep an independent rigid pose history for each physical target.
   controller._glModelViewMatrix = function(modelView, targetIndex) {
     const result = rawPose.call(this, modelView, targetIndex);
-    if (targetIndex === PAGE_ONE_TARGET) source.pending = result;
+    source.pending[targetIndex] = result;
     return result;
   };
   controller.onUpdate = function(event) {
-    if (event?.type === 'updateMatrix' && event.targetIndex === PAGE_ONE_TARGET) {
-      const post = scanner.postMatrixs?.[PAGE_ONE_TARGET];
+    const index = event?.targetIndex;
+    if (event?.type === 'updateMatrix' && anchors[index]) {
+      const post = scanner.postMatrixs?.[index];
       const frame = readTargetFrame(post);
-      if (event.worldMatrix && source.pending && frame) {
-        source.raw.fromArray(source.pending).multiply(post);
-        source.filter.sample(source.raw, frame.units, performance.now());
-      } else source.filter.reset();
-      source.pending = null;
+      if (event.worldMatrix && frame) {
+        const filter = source.filters[index] ||= new BookPoseFilter();
+        source.raw.fromArray(source.pending[index] || event.worldMatrix).multiply(post);
+        filter.sample(source.raw, frame.units, performance.now());
+      } else source.filters[index]?.reset();
+      source.pending[index] = null;
     }
     return forward.call(this, event);
   };
@@ -849,9 +862,9 @@ function updateAnchorPoses() {
     const anchor = anchors[i];
     if (!anchor.group.visible) { anchor.presentation.visible = false; continue; }
     const frame = readTargetFrame(mindar?.postMatrixs?.[i]);
-    const filtered = i === PAGE_ONE_TARGET && !!pageOneSource &&
-        pageOneSource.controller === mindar?.controller && pageOneSource.filter.ready;
-    if (filtered) anchor.presentation.matrix.copy(pageOneSource.filter.matrix);
+    const filter = bookPoseSource?.controller === mindar?.controller ? bookPoseSource?.filters[i] : null;
+    const filtered = !!filter?.ready;
+    if (filtered) anchor.presentation.matrix.copy(filter.matrix);
     const tracked = filtered || (!!frame && copyRigidBookPose(anchor.presentation.matrix, anchor.group.matrix, frame.units));
     anchor.presentation.visible = tracked;
     if (tracked) anchor.presentation.matrixWorldNeedsUpdate = true;
@@ -1243,8 +1256,8 @@ function startCameraWatch() {
 
 function clearCameraScene() {
   pageFocusChoice.reset();
-  pageOneSource?.filter.reset();
-  if (pageOneSource) pageOneSource.pending = null;
+  bookPoseSource?.filters.forEach(filter => filter.reset());
+  if (bookPoseSource) bookPoseSource.pending.length = 0;
   clearTimeout(hideTimer);
   ++scanRevision;
   activePage = null;
@@ -1298,7 +1311,7 @@ async function restartCamera() {
     await new Promise(r => setTimeout(r, 400));
     await mindar.start();
     if (timedOut) { try { mindar.stop(); } catch (_) {} clearCameraScene(); return; }
-    bindPageOnePoseSource();
+    bindBookPoseSource();
     bindBookSpreadDetection();
     arReady = true;
     wakeCamera(cameraEl());
@@ -1474,7 +1487,7 @@ async function startAR() {
       mindar.targetBuffer = null;
     }
     if (graphicsInterrupted) { try { mindar.stop(); } catch (_) {} return; }
-    bindPageOnePoseSource();
+    bindBookPoseSource();
     bindBookSpreadDetection();
     arReady = true;
     clearTimeout(watchdog);
