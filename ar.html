@@ -789,6 +789,8 @@ class BookPoseFilter {
     this.lastRotation = new THREE.Quaternion();
     this.midPosition = new THREE.Vector3();
     this.midRotation = new THREE.Quaternion();
+    this.meanPosition = new THREE.Vector3();
+    this.meanRotation = new THREE.Quaternion();
     this.rigid = new THREE.Matrix4();
     this.matrix = new THREE.Matrix4();
     this.reset();
@@ -814,23 +816,32 @@ class BookPoseFilter {
       // model across the screen to reach a potentially incorrect detection.
       this.position.copy(this.nextPosition);
       this.rotation.copy(this.nextRotation);
+      this.meanPosition.copy(this.position);
+      this.meanRotation.copy(this.rotation);
+      this.moving = this.turning = false;
     } else {
-      // Estimate motion from two samples so alternating jitter cancels out.
-      // Follow the latest sample directly during sustained movement.
+      // Average small fluctuations over time. Use the last two samples
+      // to shorten the averaging window when the book moves quickly.
       this.midPosition.lerpVectors(this.lastPosition, this.nextPosition, 0.5);
       this.midRotation.copy(this.lastRotation).slerp(this.nextRotation, 0.5);
       const shift = this.position.distanceTo(this.midPosition) / units;
       const turn = this.rotation.angleTo(this.midRotation);
-      const moveGain = THREE.MathUtils.smoothstep(shift, 0.008, 0.045);
-      const turnGain = THREE.MathUtils.smoothstep(turn, 0.016, 0.085);
-      if (shift > 0.0035) {
-        const alpha = 1 - Math.exp(-THREE.MathUtils.lerp(4, 100, moveGain) * dt);
-        this.position.lerp(this.midPosition.lerp(this.nextPosition, moveGain), alpha);
+      const moveGain = THREE.MathUtils.smoothstep(shift, 0.018, 0.048);
+      const turnGain = THREE.MathUtils.smoothstep(turn, 0.04, 0.09);
+      const blend = 1 - Math.exp(-10 * dt);
+      this.meanPosition.lerp(this.nextPosition, blend + (1 - blend) * moveGain);
+      this.meanRotation.slerp(this.nextRotation, blend + (1 - blend) * turnGain);
+
+      // Separate release and settle thresholds prevent repeated starts at rest.
+      const offset = this.position.distanceTo(this.meanPosition) / units;
+      const angle = this.rotation.angleTo(this.meanRotation);
+      this.moving = offset > (this.moving ? 0.003 : 0.010);
+      this.turning = angle > (this.turning ? 0.006 : 0.022);
+      if (this.moving) {
+        this.position.lerp(this.meanPosition, 1 - Math.exp(-(15 + 85 * moveGain) * dt));
       }
-      if (turn > 0.008) {
-        const alpha = 1 - Math.exp(-THREE.MathUtils.lerp(4, 100, turnGain) * dt);
-        this.midRotation.slerp(this.nextRotation, turnGain);
-        this.rotation.slerp(this.midRotation, alpha).normalize();
+      if (this.turning) {
+        this.rotation.slerp(this.meanRotation, 1 - Math.exp(-(15 + 85 * turnGain) * dt)).normalize();
       }
     }
     this.lastPosition.copy(this.nextPosition);
